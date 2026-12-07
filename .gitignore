@@ -1,0 +1,13 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+*.local.*
+EINRICHTUNGSCODE.txt
+import/
+
+# Erzeugte Druck-PDFs (können einen Orga-Link enthalten)
+druck/*.pdf
+
+# Ausgaben des QA-Werkzeugs (Berichte, Browserprofile) – nicht ins Repo
+astra/

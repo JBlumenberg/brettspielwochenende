@@ -1,0 +1,439 @@
+# Änderungen
+
+Neue Versionen übernehmen: siehe [docs/Update.md](docs/Update.md).
+
+## 0.42.4 – Dezember 2026
+
+- **Anmeldeseite im Entwurf:** Admins (und die Orga) sahen beim Öffnen der Anmeldeseite einer noch nicht veröffentlichten Con nur „Anmeldung nicht verfügbar“ – die Seite schickte den Zugang beim Laden nicht mit. Jetzt lässt sich das Formular vor dem Veröffentlichen ansehen; Gäste sehen den Entwurf weiter nicht.
+
+## 0.42.3 – Dezember 2026
+
+- **Verwaltung:** Oben neben „Zur Pinnwand“ führt jetzt auch „‹ Alle Cons“ zur Übersicht aller Cons.
+
+## 0.42.2 – Dezember 2026
+
+Befunde aus einer weiteren QA-Runde:
+
+- **Tisch im Entwurf:** Als Admin (oder mit Orga-Link) auf der Pinnwand eines noch nicht veröffentlichten Entwurfs „Tisch eröffnen“ endete mit „Diese Con gibt es nicht.“ – Anfragen als Person (Name + PIN) schicken den Orga-Zugang bewusst nicht mit. Jetzt legt die Pinnwand ihn getrennt bei; er öffnet nur den Entwurf, gibt aber keine Orga-Rechte. Gäste sehen einen Entwurf weiter nicht.
+- **„Tisch eröffnen“ direkt nach dem Öffnen der Pinnwand:** Bevor die Daten da waren, standen Standardtage (Do–So) zur Wahl; nach dem Laden war dann kein Tag gewählt. Jetzt kommt bis zum Laden kurz „Die Pinnwand lädt noch“, und ändern sich die Tage bei offenem Dialog, wird ein gültiger Tag gewählt.
+- **Anmeldung ohne Datenschutz-Haken (bzw. ohne Ja/Nein zu Einladungen):** Der Hinweis stand ganz oben, auf dem Handy außer Sicht. Er steht jetzt direkt bei den Feldern unten, die Seite springt hin, und das Feld bekommt den Fokus.
+- **Gast öffnet einen Entwurf:** Die Hinweisseite „Diese Con gibt es nicht“ meldete im Hintergrund einen Skriptfehler – behoben.
+
+## 0.42.1 – Dezember 2026
+
+- **Orga-Bemerkung:** Unter dem Feld steht jetzt, dass die Person die Bemerkung über eine Datenauskunft (Art. 15 DSGVO) lesen kann – also so schreiben, dass sie das darf, und nichts über andere Personen. Der Platzhaltertext „nur für die Orga sichtbar“ ist durch ein Beispiel ersetzt.
+
+## 0.42.0 – Dezember 2026
+
+- **Platzhalter mit Vorschau:** Antippen eines Platzhalters (z. B. {Startdatum}) zeigt darunter, was gerade eingesetzt würde (persönliche wie {Vorname} mit einer Beispielperson), in welches Feld er kommt (unter Texte: Infotext, Datenschutz oder Zahlungsinfo; in Mails: Text oder Betreff) und an welche Stelle – der Text rund um die Stelle, der Platzhalter hervorgehoben. Erst „übernehmen“ fügt ihn ein. Wer es schneller mag, kreuzt „Beim Antippen direkt einfügen“ an (merkt sich das Gerät). Beim Darüberfahren mit der Maus steht der Wert auch im Tooltip. Unter Texte steht die Platzhalter-Karte jetzt oben.
+- **Datenauskunft (Art. 15 DSGVO)** an jeder Anmeldung (nur Admins): eine Aufstellung von allem, was die Con-Verwaltung zu der Person gespeichert hat – Anmeldungen aus allen Cons, Pinnwand (Tische, eigene Nachrichten, Flohmarkt, Spiele, Essensabfragen), Konto, Einladungen –, dazu der Datenschutzhinweis mit Zwecken, Speicherdauer und Rechten. Erst Vorschau, dann „Verschicken“ (landet im Protokoll) oder „Text kopieren“. Nachrichten anderer stehen nicht drin, Passwort und PIN nur als „gesetzt“. Eine Begleitperson mit eigener Adresse bekommt nur ihre eigenen Angaben.
+- **Offene [Stellen] im Datenschutztext** sind im Feld farbig hinterlegt; „Zur nächsten offenen Stelle“ springt hin und markiert sie.
+- **Namensschilder:** Buchstaben mit Unterlänge (g, j, p, y) wurden unten abgeschnitten.
+- **Datenschutz-Vorlage:** Hinweis, dass wir auf Wunsch eine Aufstellung der Daten schicken.
+
+## 0.41.0 – Dezember 2026
+
+- **„Datenschutz-Vorlage einfügen“** unter Anmeldung einrichten › Texte › Datenschutz: setzt die Vorlage (aus docs/Datenschutz-Vorlage.md, ohne Formatierungszeichen) ins Feld – einen vorhandenen Text erst nach Rückfrage, und bis zum Speichern holt „Verwerfen“ ihn zurück. Solange noch Stellen in [eckigen Klammern] offen sind, zeigt das Feld, wie viele, und die Hinweise der Anmeldung erinnern daran. Daneben führt „Vorlage mit Erklärungen“ zur Datei auf GitHub.
+- **Name der Con-Verwaltung änderbar** (Startseite, nur Admins): bisher nur bei der Ersteinrichtung festgelegt. Er steht oben auf der Startseite, im Browser-Tab, in der Zwei-Faktor-App bei neu eingerichteter Zwei-Faktor-Anmeldung und als Absender-Vorschlag bei „Bug melden / Wunsch“.
+- **Bug melden / Wunsch** merkt sich den zuletzt eingetragenen Absender auf diesem Gerät.
+
+## 0.40.0 – Dezember 2026
+
+- **Platzhalter in Infotext, Datenschutz und Zahlungsinfo** (Anmeldung einrichten › Texte): z. B. „{Con} vom {Startdatum} bis {Enddatum}“. Die App setzt sie überall ein, wo Teilnehmende die Texte sehen (Anmeldeseite, Meine Anmeldung, Mails). Nach „Neue Con aus Vorlage“ passen die Texte so von selbst. Möglich sind {Con}, {Untertitel}, {Jahr}, {Con-Datum}, {Startdatum}, {Enddatum}, {Beginn}, {Ende} (mit Wochentag und Uhrzeit), {Anmeldestart}, {Anmeldeschluss}, {Ändern-bis}, {Für-alle-ab}, {Storno-Frist}, {Preise} (Übernachtung je Zimmerart, Tagesgäste, mit Verpflegung), {Anmeldelink} und {Pinnwand}. Die neuen Platzhalter gehen auch in Rundmails, Einladungen, Zusage- und Wartelisten-Mails. Zum Einsetzen gibt es Knöpfe (leere sind blass), und „Vorschau: so sehen es Teilnehmende“ zeigt die drei Texte fertig befüllt. Unbekannte Platzhalter (Tippfehler) werden beim Speichern abgelehnt. Persönliche Platzhalter wie {Vorname} gibt es dort nicht.
+- **Datenschutz-Vorlage** nutzt die Platzhalter ({Con}, {Con-Datum}, {Enddatum}, {Anmeldelink}, {Pinnwand}). Name und Zeitraum der Con müssen nicht mehr jedes Jahr eingetragen werden.
+- **Mailvorschau bei der Rundmail:** „Mailvorschau ansehen“ zeigt Betreff und Text samt Hinweis am Ende, befüllt mit einer Beispielperson (Anna Beispiel, 42 €). Es wird nichts verschickt.
+- **Zwei-Faktor für Teilnehmer-Konten** steht jetzt standardmäßig auf **„Freiwillig“**: Jede Person kann sie auf der Pinnwand selbst einschalten. Wer unter Admin › Teilnehmer-Konten schon „Aus“ oder „Pflicht“ gespeichert hat, behält das.
+- **Namensschilder** möglichst in einer Schriftgröße: Die App nimmt die größte Schrift, in die fast alle Namen passen (etwa 9 von 10). Nur besonders lange Namen werden kleiner, sehr lange brechen um.
+
+## 0.39.0 – Dezember 2026
+
+- **Mehrere Erinnerungen** vor „Für alle offen ab“ (Anmeldung einrichten › Anmeldung): 1 Woche, 3 Tage, 2 Tage und 1 Tag frei kombinierbar. Jede Erinnerung geht an alle Eingeladenen, die sich bis dahin nicht angemeldet haben; die Links aller Erinnerungen bleiben gültig. Eine früher gespeicherte einzelne Erinnerung wird übernommen.
+- **Zahlen anklickbar:** „Plätze und Warteliste“ führt per Klick zu den passend gefilterten Anmeldungen. In **Anmeldungen** filtern die Zahlen oben die Liste (z. B. Übernachtung, Tagesgäste, Allergie, Essen), mit Überschrift und „Filter aufheben“. In **Ankunft** zeigen „angekommen“ und „fehlen noch“ nur diese Personen („Angekommene“ bzw. „Fehlen noch“).
+- **Wunsch-Zimmerpartner** lässt sich abschalten (Übernachtung & Zimmer, nur Admins). Dann fehlt das Feld in der Anmeldung; schon angegebene Wünsche bleiben sichtbar.
+- **Einladungen von Hand aus einer Datei:** Excel (.xlsx) oder CSV mit E-Mail, Vorname, Nachname. „Welches Format?“ zeigt das Format in einem Fenster, mit Vorlage als .xlsx und .csv. Die Adressen landen zum Prüfen im Feld „E-Mail-Adressen“.
+- **Mailvorschau** bei den Einladungen: zeigt Betreff und Text so, wie die erste Person die Mail bekommt. Statt der persönlichen Links stehen Platzhalter wie „<hier steht der persönliche Einladungslink>“.
+- **Wen einladen?** Bei „Teilnehmende früherer Cons“ wählbar: die letzte Con, alle früheren Cons (alle, die vor dieser begonnen haben; jede Adresse nur einmal, mit dem Namen aus der neuesten Anmeldung; dazu die Einladungsliste aus gelöschten Cons) oder eine bestimmte Con aus der Liste.
+- **Daten nach der Con** neu aufgebaut: ein Fahrplan in vier Schritten, jeder einzeln bestätigt. Neu sind **Sensible Daten löschen** (Gesundheitsdaten nach Art. 9 DSGVO – Allergien und Unverträglichkeiten, Ernährungsform, Rauchen, Hinweise aus Essensabfragen –, dazu Bemerkungen, Geschlecht, „unter 18“ mit Aufsichtsperson und Zimmerwunsch; die Seite erklärt, was davon warum sensibel ist) und **Private Nachrichten löschen** (Tisch-Chats, Direkt- und Flohmarkt-Nachrichten, Push-Abos). Anmeldungen, Zahlungen und Pinnwand bleiben dabei. Danach wie bisher Anmelde- und Pinnwand-Daten. Ist nichts (mehr) zu löschen, steht das dort.
+- **Datenschutz-Vorlage** angepasst: besonders geschützte Daten genauer benannt, eigene Löschfrist für sensible Angaben und private Nachrichten, mehrere Erinnerungen.
+- **Bis zu drei eigene Felder** beim Tisch eröffnen (Pinnwand › Spielräume & Tische), jedes einzeln an- und abschaltbar, mit eigener Beschriftung und als Pflichtfeld möglich. Datenbank: Migration 0038.
+- **Namensschilder** mit Auswahl: Nickname groß und Name klein, Name groß und Nickname klein, nur Name oder nur Nickname. Die Wahl merkt sich das Gerät.
+- **Pinnwand-Name** einer Person kann die Orga unter Personen & PINs selbst ändern (z. B. „Helga vom Einlass“). Unverändert wird er wie bisher aus Vor- und Nachname gebildet.
+
+## 0.38.4 – Dezember 2026
+
+- **Startzeit auf der Tischkarte** deutlicher: fett und in der Farbe des Farbschemas (hell und dunkel lesbar). Die Dauer steht wie bisher dahinter.
+
+## 0.38.3 – Dezember 2026
+
+- **Pinnwand-Dialoge** (z. B. „Tisch eröffnen“) schließen beim Klick daneben nur noch, wenn der Klick auch daneben beginnt. Wer im Dialog Text markiert und die Maus außerhalb loslässt, verliert seine Eingaben nicht mehr.
+
+## 0.38.2 – Dezember 2026
+
+- **Neue Con aus Vorlage** übernimmt jetzt auch die **Module** der alten Con (z. B. Flohmarkt oder Statistik aus). Vorher startete die neue Con immer mit allen Modulen.
+- Entwicklung: Tests laufen mit vitest 5. Vier Tests warten jetzt auf genau die Mail, die sie prüfen – Mails aus dem Hintergrund kommen mit vitest 5 etwas später an. Der Worker selbst ist dadurch unverändert.
+
+## 0.38.1 – Dezember 2026
+
+Korrekturen aus einem QA-Lauf über das Zusammenspiel von Modulen und Einstellungen:
+
+- **Live-Verbindung bei geschlossener Pinnwand:** Geräte ohne Zugang, die sich noch verbunden hatten, als die Pinnwand offen war, bekommen nach dem Schließen keine Inhalte mehr – nur noch „es gibt Neues“ und damit die Zugangsseite. Verliert jemand den Zugang (Anmeldung storniert oder gelöscht, PIN entfernt, Person oder Konto gelöscht, Konto zurückgesetzt), werden die Live-Verbindungen der Con neu geprüft.
+- **Kalender-Link einer Partie** geht wieder ohne Anmeldung (Kalender-Apps können sich nicht einloggen). Er enthält nur diese eine Partie.
+- **Entwurf und Archiv vor der Zugangsseite:** Eine Con im Entwurf „gibt es nicht“ (die Zugangsseite verriet vorher ihren Namen), eine archivierte Con zeigt „vorbei“ statt der Zugangsseite. Die Orga bekommt im Entwurf jetzt auch die Live-Verbindung.
+- **Neue Con aus Vorlage** übernimmt die Frist „Kostenlos stornieren bis“ nicht mehr – sie gehörte zur alten Con.
+- **Modul Essen aus:** Die Anmeldung stellt keine Essensfragen mehr.
+- **Modul Teilnehmer-Konten aus:** Kein „Zugang schicken“ und kein Hinweis auf den Pinnwand-Zugang mehr in den Anmeldungen.
+- **Modul Einladungen aus:** Statt der Auswahl „Wer darf sich anmelden?“ steht ein Hinweis (alle mit der Adresse; ein gespeichertes „Nur mit Einladung“ gilt wieder, sobald das Modul an ist).
+- **Übernachtung nicht mehr angeboten** (ausgeschaltet oder Modul „Übernachtung & Zimmer“ aus): Anmeldungen mit Übernachtung lassen sich weiter ändern – die Übernachtung bleibt, wie sie ist (Nächte und Zimmer ändert die Orga). Vorher ging dann gar keine Änderung mehr.
+- **„Stand“ unter „Anmeldung ist offen“:** zeigt, was Teilnehmende gerade sehen – offen bis …, öffnet am …, nur mit Einladung, geschlossen oder „noch Entwurf“.
+- **Preiswarnung:** Hat eine Zimmerart keinen Preis pro Nacht, während andere etwas kosten, steht das unter „Hinweise“.
+- **Zahlen in den Anmeldungen** sind jetzt als Personen beschriftet („2 Personen angemeldet“) – die Liste darunter zählt Anmeldungen.
+- **Anmeldeseite:** „Zur Pinnwand“ erscheint bei geschlossener Pinnwand erst mit Zugang (nach der Zahlung bzw. bei kostenloser Teilnahme mit der Zusage); vorher steht dort, wann der Zugang kommt.
+- Texte: „Aus: Automatisch: …“ bei „Plätze vergibt die Orga“ geglättet; der Hinweis zum Mailversand auf der Anmeldeseite spricht nicht mehr von „dieser Con“ (der Versand gilt für die ganze Instanz).
+- Entwicklungswerkzeuge aktualisiert (Sicherheitslücke in `ws` über wrangler/miniflare; betrifft nur die Entwicklung).
+
+## 0.38.0 – Dezember 2026
+
+- **Benutzername selbst wählen:** Im Anmeldeformular gibt es je Person das Feld „Benutzername zum Einloggen“ (optional, nur mit Teilnehmer-Konten). Beim Tippen prüft die Seite, ob er noch frei ist. Vergeben wird er, wenn das Konto entsteht (bezahlt bzw. kostenlos) – ist er bis dahin vergeben, gibt es den Vorschlag vorname.nachname, und die Zugangs-Mail sagt das. Wer schon ein Konto hat, behält seinen Benutzernamen.
+- **Benutzername ändern** im eigenen Konto auf der Pinnwand („Anmelden & Benachrichtigungen“), mit dem Passwort bestätigt.
+- Der Benutzername dient nur zum Einloggen: Auf der Pinnwand steht weiter der Name nach der Namensregel der Con, ein Nickname in Klammern. So bleiben z. B. mehrere Sebastians unterscheidbar.
+- Die Zugangs-Mail kennzeichnet den Benutzernamen als „nur zum Einloggen“.
+- Datenbank: Migration `0037_benutzername_wunsch.sql` (rein ergänzend).
+
+## 0.37.0 – Dezember 2026
+
+- **Pinnwand-Module mit fester Schnittstelle:** Tisch-Chat, Statistik, Essen und Spiele & Flohmarkt (samt Nachrichten) sind eigene Dateien (`public/pinnwand-<modul>.js`). Jedes Modul meldet sich beim Kern an und sieht nur ein festes Kontextobjekt – Werkzeuge, Zugang zur Schnittstelle, lesender Zustand (Tische, Infos, Con vorbei) und Aktionen (neu zeichnen, neu laden). Der Kern ruft Module nur über deren gemeldete Funktionen auf; fehlt ein Modul, passiert dort nichts.
+- **Nur eingeschaltete Module werden geladen** – und erst, wenn der Server den Zugang bestätigt hat. Ohne Anmeldung kommt bei einer geschlossenen Pinnwand kein Modul-Code aufs Gerät; ausgeschaltete Module (z. B. Chat, Statistik) werden gar nicht geladen.
+- Gemeinsame Helfer (Namensfelder, „Wer handelt?“, Meldungen) liegen jetzt im Kern.
+- **Neue Prüfung:** `npm run check:js` (auch im GitHub-Prüflauf) findet unbekannte Namen in Kern und Modulen – z. B. wenn ein Modul etwas aus dem Kern benutzt, das nicht über die Schnittstelle kommt.
+- Für die Bedienung ändert sich nichts.
+
+## 0.36.1 – Dezember 2026
+
+- **Kein Aufblitzen mehr bei geschlossener Pinnwand:** Der Server liefert die Seite einer Pinnwand „nur für Angemeldete“ verborgen aus („Zugang wird geprüft …“); sichtbar wird sie erst, wenn der Server den Zugang bestätigt hat – sonst kommt gleich die Zugangsseite. Der Zwischenspeicher im Browser (Tische vom letzten Besuch) wird dabei erst nach der Bestätigung gezeigt und auf der Zugangsseite gelöscht.
+- **Module: Schalter folgen den Abhängigkeiten.** Wer ein Modul ausschaltet, schaltet die Module, die es brauchen, sichtbar mit aus (z. B. Anmeldung aus → Zimmer, Konten, Einladungen, Rundmail aus). Wer ein Modul einschaltet, schaltet mit ein, was es braucht (z. B. Konten an → Anmeldung und Pinnwand an). Vorher sagt eine Rückfrage, was mitgeht.
+- Die Pinnwand-Seite wird nicht mehr im Browser zwischengespeichert (`no-store`, ohne ETag): Sie hängt vom Stand der Con ab, und ein „unverändert“ hätte eine alte Fassung gezeigt.
+
+## 0.36.0 – Dezember 2026
+
+- **Pinnwand nur für Teilnehmende:** Ist die Pinnwand „nur für Angemeldete“ (automatisch, sobald die Con die Anmeldung nutzt), sehen ihre Inhalte – Tische, Infos, Spiele & Flohmarkt, Statistik, Personen, Essen, auch die Live-Verbindung – nur noch angemeldete Teilnehmende, von der Orga eingetragene Personen, die Orga und Admins. Alle anderen sehen eine **Zugangsseite**: „Einloggen“ (Benutzername und Passwort bzw. Name und PIN) und „Teilnehmen“, wenn die Anmeldung offen ist – sonst den Hinweis, dass sie noch nicht geöffnet ist, und ab wann. Der Server liefert ohne Anmeldung keine Inhalte mehr (vorher war nur das Eintragen gesperrt).
+- **Tische je volle Stunde:** Partien, die innerhalb einer Stunde beginnen, stehen unter dieser vollen Stunde (17:00 und 17:30 unter „17:00 Uhr“); jede Karte zeigt weiter ihre eigene Startzeit. Gilt auch im Archiv.
+- **Link zur Con-Übersicht** oben auf der Pinnwand („‹ Alle Cons“).
+- **Update-Hinweis ausblenden:** „Nicht mehr anzeigen“ blendet den Hinweis bis zur nächsten neuen Version aus (für alle Admins).
+- Menü „Con“: „Zeitraum, Aussehen, Essensplan, Module“.
+- **Update holen** entfernt jetzt Code-Dateien, die es im Original nicht mehr gibt (Vorbereitung für das Ordnen des Codes nach Modulen); eigene Bilder in `public/` bleiben.
+- Testdaten: mehrere Tische zur selben Zeit und innerhalb derselben Stunde.
+- **Code nach Modulen geordnet** (für die Bedienung ändert sich nichts): Server je Modul in `src/module/<modul>/`, Kern bleibt in `src/`; das Skript der Pinnwand liegt je Modul in `client/pinnwand/` und wird mit `npm run build:pinnwand` zu `public/pinnwand.js` zusammengefügt. `npm run check:js` (auch im GitHub-Prüflauf) meldet, wenn beides nicht zusammenpasst.
+- Bei geschlossener Pinnwand bekommen Orga und Admins weiter die Live-Verbindung (Zugang als Parameter, weil eine WebSocket-Verbindung keine Kopfzeilen schickt).
+
+## 0.35.0 – Dezember 2026
+
+- **Module je Con** (Verwaltung › Con › Module): Jede Con wählt, was sie nutzt – 14 Module, geordnet nach Pinnwand, Anmeldung, Kommunikation, Essen und Verwaltung, jedes mit kurzer Beschreibung und Schalter. „Schnell wählen“: Alles, Nur Pinnwand, Nur Anmeldung. Vorausgewählt ist alles; bestehende Cons ändern sich nicht.
+- Ausgeschaltete Module verschwinden aus der Verwaltung (leere Gruppen ganz), von der Pinnwand (Chat-Knopf, Spiele/Flohmarkt-Reiter, Statistik, Essenszeiten in den Infos, Anmeldung mit Benutzername) und aus der Anmeldung; ihre Adressen antworten nicht mehr, ihre Zeitsteuerung ruht (Erinnerungen, Pinnwand-Zugänge). **Daten bleiben erhalten** – nach dem Einschalten ist alles wieder da.
+- Abhängigkeiten wirken automatisch: z. B. „Anmeldung“ aus schaltet Zimmer, Konten, Einladungen und Rundmail mit aus (deren Schalter bleiben, wie sie sind; die Modulseite zeigt „aus, weil Anmeldung aus ist“).
+- **Pinnwand abschaltbar:** Eine Con kann nur das Anmeldesystem nutzen – `/c/<kürzel>` leitet dann zur Anmeldung, die Startseite verlinkt die Anmeldung, die Verwaltung zeigt „Zur Anmeldung“. Umgekehrt leitet ohne Anmeldung die Anmeldeseite zur Pinnwand. Mindestens eins bleibt an.
+- Ohne „Übernachtung & Zimmer“ gibt es nur Tagesgäste; ohne „Teilnehmer-Konten“ ist die Pinnwand für alle offen und Mails versprechen keinen Pinnwand-Zugang; ohne „Einladungen“ ist die Anmeldung für alle offen. Gespeicherte Einstellungen bleiben dabei unverändert.
+- Module schalten nur Admins; Orga-Links sehen die Auswahl. Änderungen stehen im Protokoll; ist das Modul „Protokoll“ aus, wird für diese Con nichts protokolliert.
+- **Protokoll** lädt beim Öffnen neu.
+- Keine Datenbankänderung (Einstellung in `cons.settings`).
+
+## 0.34.0 – Dezember 2026
+
+- **Protokoll** (Verwaltung › Admin › Protokoll, nur Admins): Jede Änderung von Admins und Orga-Links steht mit Zeit, Person (Benutzername bzw. Name des Orga-Links) und Bereich darin – bei Einstellungen mit der Änderung im Einzelnen, z. B. „Anmeldeschluss: leer → 25.12.2026, 18:00 Uhr“. Dazu Einträge des Systems: zeitgesteuerte Rundmails, Einladungen, Erinnerungen, Pinnwand-Zugänge, automatisches Archivieren und Löschen. Nie gespeichert: Passwörter, Codes, Zugangsdaten. Filter nach Con, Bereich, Person, Suche; alte Einträge werden nach 12 Monaten gelöscht (einstellbar: 3, 6, 12, 24 Monate).
+- **Modul-Schnittstelle:** Ein Modul meldet Adressen, eine Hülle um Anfragen und zeitgesteuerte Arbeit an einer Stelle an (`src/module.ts`, `src/modules.ts`). Das Protokoll ist das erste Modul.
+- **Teilnehmer-Konten:** mehrere Konten anhaken und zusammen zurücksetzen oder löschen; neue Links ohne Mailversand gesammelt zum Weitergeben. Aufklappbare Erklärung, was „Zugang zurücksetzen“ und „Löschen“ wirklich tun. Korrigiert: Die Rückfrage beim Löschen behauptete, die Anmeldung verschwinde mit – Anmeldungen und Zahlungen bleiben.
+- **Bug melden / Wunsch äußern:** neues Pflichtfeld „Absender / Con“ (vorausgefüllt mit dem Namen der Instanz), steht im Betreff und in der Mail.
+- Texte: „(optional)“ statt „(freiwillig)“ an Feldern; „freiwillig“ bleibt nur, wo es um freiwillige Angaben im Sinne des Datenschutzes geht (Allergien, Rauchen). „Jede Anmeldung bekommt eine fortlaufende Nummer für die Überweisung“.
+- Datenbank: Migration `0036_protokoll.sql` (rein ergänzend).
+
+## 0.33.0 – Dezember 2026
+
+- **Einladungscon:** Unter Anmeldung einrichten › Anmeldung gibt es **„Wer darf sich anmelden?“** – *Alle*, *Nur mit Einladung* oder *Erst Einladung, dann alle*. Bei der dritten Stufe öffnet sich die Anmeldung zum Termin „Für alle offen ab“ von selbst, um restliche Plätze aufzufüllen. Ohne persönlichen Einladungslink zeigt die Anmeldeseite nur einen Hinweis (mit dem Termin) – die Prüfung macht der Server, nicht nur die Seite.
+- **Eine Einladung = eine Anmeldung** (Begleitpersonen eingeschlossen): Ein weitergeleiteter Link bringt keine zweite Anmeldung; nach einer Stornierung ist die Einladung wieder frei. Helfer-Einladungen sind ebenfalls nur einmal kostenlos.
+- **Erinnerung vor „für alle offen“:** Bei *Erst Einladung, dann alle* bekommen Eingeladene, die sich noch nicht angemeldet haben, 1 Tag bis 1 Woche vorher (Standard 2 Tage, abschaltbar) eine Mail: Bis zum Termin ist die Anmeldung nur für Eingeladene offen, danach für alle. Mit eigenem Link (der aus der Einladung gilt weiter), jede Person nur einmal, zeitgesteuert und innerhalb der Tagesgrenze. Die Verwaltung zeigt, wann sie rausgeht und wie viele erinnert sind; die Einladungsliste zeigt „erinnert“.
+- **„Einladung verloren?“** auf der Anmeldeseite: Wer eingeladen ist, bekommt den Einladungslink neu – nur an die eingeladene Adresse; die Antwort verrät nicht, ob eine Adresse eingeladen ist.
+- **Anmeldungen:** „mit Einladung“ in der Liste, Filter „Mit Einladung“ / „Ohne Einladung“. Die Übersicht der Einladungen erkennt Anmeldungen auch, wenn jemand eine andere Adresse angegeben hat. Die Prüfseite vor dem Versand zeigt, wer sich anmelden darf.
+- Neu Eingeladene (von Hand, nicht aus einer früheren Con) werden nicht mehr mit „wieder dabei … von letztem Mal“ begrüßt.
+- **Stornoregel:** „Kostenlos stornieren bis“ (Datum, Uhrzeit) und „Danach gilt“ unter Anmeldung einrichten › Anmeldung. Der Satz („Stornierung bis … kostenfrei. Danach ist eine Rückzahlung nicht garantiert.“) steht auf der Anmeldeseite, bei „Meine Anmeldung“, in Zusage, Zahlungsbestätigung und Anmeldebestätigung; neuer Platzhalter `{Storno-Frist}`. Die Rückfrage beim Stornieren sagt, was mit dem Geld passiert, und es kommt eine Bestätigung per Mail.
+- **Rückzahlung:** Wird eine bezahlte Anmeldung storniert, zeigt die Verwaltung „Rückzahlung fällig“ (vor der Frist), „nach der Frist“ (nicht garantiert) oder „klären“ (keine Regel) – festgehalten beim Stornieren, auch wenn die Orga storniert. „Zurückgezahlt“ mit Betrag (auch Teilbetrag) vermerken, Filter „Rückzahlung offen“. Teilnehmende sehen den Stand bei „Meine Anmeldung“.
+- **„Plätze vergibt die Orga“** erklärt An und Aus jetzt je in einer eigenen Zeile, die aktuelle Stellung ist markiert. Texte ohne „wie früher“/„wie bisher“ – wer neu einsteigt, weiß nicht, was früher war.
+- Datenbank: Migration `0035_einladung_anmeldung.sql` (rein ergänzend).
+
+## 0.32.3 – Dezember 2026
+
+- **Sicherheits-Header** für alle Seiten: Die Verwaltung lässt sich nicht mehr in fremde Seiten einbetten (Schutz vor Clickjacking), Browser raten keine Dateitypen, und Adressen – z. B. mit Orga-Link-Schlüssel – gehen nicht an fremde Seiten (Referrer-Policy `same-origin`). Kamera, Mikrofon und Standort sind gesperrt (die App braucht sie nicht).
+- **Unbekannte Adressen** zeigen „Diese Seite gibt es nicht“ statt der Startseite.
+- **Barrierefreiheit:** Im Anmeldeformular sind „Wie kommst du?“, „Zimmer“ und „Ernährung“ für Screenreader mit ihrer Frage verbunden (bei Begleitpersonen mit Namen). „Alle hier auswählen“ in den Anmeldungen ist auf dem Handy leichter zu treffen.
+- **Sicherheit melden:** neue `SECURITY.md` – Lücken bitte privat über GitHub melden.
+- Planungsdokumente vom Dezember liegen jetzt unter `docs/archiv/`.
+
+## 0.32.2 – Dezember 2026
+
+- **Automatische Prüfung auf GitHub** (Workflow „Prüfen“): bei jedem Push und Pull Request TypeScript, Syntax aller Browser-Skripte (auch der Skripte in den HTML-Seiten) und alle Tests. Läuft nur im Original-Projekt. Neu dafür: `npm run check:js`.
+- **Dependabot** schlägt Updates der npm-Pakete (wöchentlich, gebündelt) und der GitHub Actions (monatlich) vor.
+- An der App selbst ändert sich nichts.
+
+## 0.32.1 – Dezember 2026
+
+- **Rezepte: „Ergibt ca. …“ wird mitgerechnet.** Steht im Hinweis eines Rezepts z. B. „Ergibt ca. 8 Stück“ (Eierkuchen), passt sich die Zahl jetzt der Personenzahl an – in der Rezeptsammlung, beim Drucken, in Kochen & Einkaufen und im Kochplan. Andere Zahlen im Hinweis („Pro Person 2 Eier“) bleiben, wie sie sind. In Kochen & Einkaufen ist der Hinweis auch ohne Zubereitungsschritte aufklappbar.
+
+## 0.32.0 – Dezember 2026
+
+- **Rezeptsammlung** (Teilnehmende › Rezeptsammlung, für alle Cons der Instanz): 20 Vorlagen – 7 mit Fleisch, 6 vegetarisch, 7 vegan – mit Zutaten, Zubereitung und Allergenen, dazu eigene Rezepte. Suchen, nach Ernährung filtern, „ohne Allergen …“ ausblenden; jedes Rezept für beliebig viele Personen ansehen und drucken. Vorlagen lassen sich ändern (Original wiederherstellbar), kopieren und ausblenden; eigene Rezepte anlegen, ändern, löschen. Auf dem Handy eine Spalte, auf breiten Bildschirmen Kartenraster und Zutaten neben der Zubereitung.
+- **Allergendatenbank:** die 14 Hauptallergene der EU mit Beispielen; je Zutat „enthält“ oder „kann enthalten“. Beim Eintippen einer Zutat schlägt eine Allergen-Tabelle sie vor (z. B. Sahne → Milch, Brühe → vielleicht Sellerie), von Hand änderbar.
+- **Kleine Kochanleitung:** Richtwerte pro Person, Nudeln, Reis, Anbraten, Garpunkte und Sicherheit, Abschmecken, große Gruppen.
+- **Kochen & Einkaufen:** „📖 Aus der Rezeptsammlung“ übernimmt ein Rezept in eine Mahlzeit (Zielgruppe wählen, für diese Mahlzeit anpassbar). Rezepte haben jetzt Zubereitung, Hinweis und Allergene. Die Einkaufsliste führt Vorrat (Salz, Öl, Gewürze) getrennt unter „vorher prüfen“; der Kochplan zum Drucken enthält Mengen, Allergene und Zubereitung.
+- **Pinnwand › Infos:** bei jeder Kochmahlzeit das Gericht mit seinen Allergenen. Ganz unten, unauffällig: © 2026 Joachim Pfaffl, Lizenz PolyForm Noncommercial 1.0.0 und Link zum Quellcode auf GitHub (ebenso in der Fußzeile der Startseite). Der Lizenzhinweis (LICENSE.md) nennt jetzt Joachim Pfaffl.
+- **Verpflegung & Preise:** „Keine“ jetzt auch bei Übernachtung; die Auswahl steht bei Übernachtung und Tagesgästen in derselben Reihenfolge: Immer dabei · Wählbar · Keine.
+- **Startseite:** Der Update-Hinweis steht ganz oben, direkt unter der Kopfzeile.
+- README, Anleitungen, Aushang und Orga-Hinweise nachgezogen. (Migration 0034)
+
+## 0.31.2 – Dezember 2026
+
+- **Kochteam einteilen:** Unter Teilnehmende › Kochen & Einkaufen kannst du bestätigte Teilnehmende suchen und mehrere auswählen. Ein Teamname oder weitere Namen per Freitext bleiben möglich. Auf der Pinnwand erscheinen ausgewählte Personen mit ihrem Pinnwand-Namen, Nickname oder Kurznamen.
+- Kochteams und Bestellungen von Hand lassen sich nur noch für Mahlzeiten eintragen, deren Art dazu passt (gemeinsam kochen bzw. bestellen).
+- Admin-Anleitung und README nachgezogen.
+
+## 0.31.1 – Dezember 2026
+
+- **Essensplan:** Ein Tag pro Karte, auf breiten Bildschirmen eine Zeile pro Mahlzeit. Hinweise und Gerichte lassen sich bei Bedarf aufklappen.
+- **Rezepte und allgemeine Einkaufsliste:** Auf dem Smartphone steht der Name oben, darunter Menge und Einheit nebeneinander. Auf breiten Bildschirmen steht alles in einer Zeile. Neue Rezepte starten mit nur einer leeren Zutatenzeile.
+
+## 0.31.0 – Dezember 2026
+
+- **Selbstversorger-Cons** (Con › Essensplan, Schalter „Selbstversorger-Con“, aus = alles wie bisher): Für jede Mahlzeit stellt die Orga ein, ob **gemeinsam gekocht**, **bestellt** oder **jeder für sich** gegessen wird, mit Hinweis. Die Pinnwand zeigt das unter Infos › Essen.
+- **„Ich koche mit“ / „Ich bestelle mit“** in beiden Essensabfragen: in der Essensabfrage der Pinnwand und in der Essensfrage bei der Anmeldung. Wer mitisst, kann bei „kochen“ ankreuzen, dass er mitkocht (Gericht freiwillig), und bei „bestellen“ seinen Wunsch eintragen. Wer kocht, sehen alle auf der Pinnwand; Bestellwünsche mit Namen nur die Orga. „Meine Anmeldung“ zeigt die Angaben (bei mehreren Mahlzeiten je Frage jetzt mit Mahlzeit und Tag statt nur dem Titel).
+- **Teilnehmende › Kochen & Einkaufen** (Verwaltung): je Mahlzeit Mitessende, wer kocht, **Kochteams einteilen**, **Bestellliste** (auch von Hand ergänzen). **Rezepte** mit Mengen für 1–4 Personen und Zielgruppe (alle / normal / vegetarisch / vegan / vegetarisch und vegan) werden auf die Mitessenden laut Küche hochgerechnet; dazu eine **allgemeine Einkaufsliste** (Öl, Salz …). **Einkaufsliste drucken** (gesamt, allgemein, je Mahlzeit, zum Abhaken) und **Kochplan drucken**.
+- Datenschutz: Koch- und Bestellangaben aus der Anmeldung werden mit den Anmeldedaten gelöscht, die der Pinnwand mit den Pinnwand-Daten.
+- README, Anleitungen, Datenschutz-Vorlage nachgezogen. (Migration 0033)
+
+## 0.30.0 – Dezember 2026
+
+- **Essensfrage bei der Anmeldung** (Con › Essensplan): z. B. „Mittag am letzten Tag abfragen“ – manche reisen früher ab. Die Anmeldung fragt das als Pflicht „ja oder nein“ für jede Person, die an diesem Tag da ist (Übernachtung bis zum Abreisetag oder Tagesgast an dem Tag). „Änderbar bis“ ist freiwillig: bis dahin ändern Teilnehmende ihre Antwort unter „Meine Anmeldung“, sonst nur die Orga. Die Antworten zählen in der Küche (ohne doppelt zu zählen), stehen mit Namen im Essensplan, in der Anmeldeliste (dort von der Orga änderbar) und im CSV. Diese Frage erscheint nicht auf der Pinnwand; die bisherigen Essensabfragen der Pinnwand bleiben, wie sie sind.
+- **Einladungen erst prüfen, dann verschicken:** „Per Mail einladen“ und „Einladungen prüfen und verschicken“ führen zu einer Prüfseite – oben Hinweise (Anmeldung nicht offen, Datenschutz- oder Zahlungstext fehlt, Mailversand, Tagesgrenze, ungespeicherte Änderungen), dann alles, was die Anmeldung abfragt und was nicht (je mit „ändern“), und die Einladung als Beispiel. Erst dort „Jetzt … verschicken“.
+- Behoben: Beim Ändern einer Anmeldung gingen Geschlecht und Rauchen im Formular verloren (Übernachtungsgäste mussten das Geschlecht neu wählen).
+- README, Admin-Anleitung, Datenschutz-Vorlage nachgezogen. (Migration 0032)
+
+## 0.29.0 – Dezember 2026
+
+- **Orga-Links wieder anzeigen:** Unter Admin › Orga-Links zeigt „Link anzeigen“ einen vergebenen Link erneut an (mit „Kopieren“). Gilt für Links, die ab diesem Update angelegt werden; sie werden dafür zusätzlich verschlüsselt gespeichert (Schlüssel aus dem Einrichtungscode). Ältere Links bleiben gültig, lassen sich aber nicht mehr anzeigen – bei Bedarf neu erstellen und den alten sperren.
+- **Allergie-Angaben löschen** (nur Admins): in der Anmeldeliste bei der Person und in der Küche bei jedem Eintrag ein „Löschen“ – für offensichtlich falsche oder Spaß-Einträge. In der Küche auch für Hinweise aus Essensabfragen.
+- **Schnellauswahl beim Tisch eröffnen kürzer:** Knöpfe „Quiz“, „BotC“ und „Filler“ (der volle Name wird weiterhin als Spiel eingetragen). Hinweise entsprechend: „Für mehr bitte „Quiz“ wählen.“
+- **Eigene Spiele in der Schnellauswahl: bis zu 100 Plätze** (bisher 30) – auch beim Tisch eröffnen mit diesem Spielnamen. Normale Spiele bleiben bei 30. Der Hinweis „Höchstens 16“ in der Verwaltung heißt jetzt klar „Bis zu 16 eigene Spiele“.
+
+## 0.28.2 – Dezember 2026
+
+- Zimmerplan › Vorschlag: Der Grund „gleiche Anmeldung“ nennt jetzt Anmeldenummer und Mitbewohner, z. B. „gleiche Anmeldung VPSCON27-0012 mit Ben Becker, Clara Conrad“ – mehrere Gruppen sind so unterscheidbar. Wird eine Gruppe geteilt, steht dabei, mit wem die Person im Zimmer bleibt.
+
+## 0.28.1 – Dezember 2026
+
+- Startseite: Abstand zwischen den archivierten Cons und dem Kasten „Archivierte Cons automatisch löschen“.
+
+## 0.28.0 – Dezember 2026
+
+- **E-Mail-Versand: mehrere Wege.** Neben dem Google-Konto (Apps Script) jetzt auch **eigenes Postfach per SMTP** (vorausgefüllt für GMX, WEB.DE, T-Online, Gmail, Posteo; jeder andere Anbieter von Hand) sowie die Versanddienste **Brevo**, **Mailjet** und **Mailgun** (EU-Region). Die Einrichtungsseite zeigt je nach Wahl eine Schritt-für-Schritt-Anleitung mit Links zu den Seiten der Anbieter.
+- **Erst testen, dann speichern:** Die Testmail geht mit den eingegebenen Daten raus, bevor etwas gespeichert wird; bis zum Speichern bleibt der bisherige Versand unverändert. Fehlermeldungen sagen, was zu tun ist (z. B. „POP3/IMAP erlauben“, „App-Passwort verwenden“, „Absender beim Anbieter bestätigen“).
+- **Tagesgrenze einstellbar**, je nach Anbieter vorausgewählt (Gratis-Tarife laut Anbieter). Der für Bestätigungen freigehaltene Rest passt sich an.
+- Passwörter und API-Schlüssel werden verschlüsselt gespeichert und nie wieder angezeigt. Bestehende Einrichtungen (Google Apps Script) laufen unverändert weiter.
+- Anmeldungen: Die Liste zeigt zuerst „Eingegangen, angemeldet, Warteliste“ (alles außer storniert und geghostet); dieser Filter steht oben in der Auswahl.
+- Doku (E-Mail-Versand, README, Anleitungen, Datenschutz-Vorlage) nachgezogen.
+
+## 0.27.0 – Dezember 2026
+
+- Behoben: Archivierte Cons ließen sich auch als Admin nicht mehr öffnen („Diese Con ist vorbei …“). Eine Nebenanfrage der Pinnwand ohne Admin-Anmeldung löste den Hinweis aus; jetzt zeigt ihn nur noch die Pinnwand selbst, und ein gleichzeitig gespeicherter Orga-Zugang steht dem Admin nicht mehr im Weg.
+- **Archivierte Cons automatisch löschen** (Startseite, unter „Archivierte Cons“, nur Admins): eingeschaltet wird jede archivierte Con **3 Monate nach dem Archivieren** mit allen Daten gelöscht – Anmeldungen, Tische, Pinnwand; Teilnehmer-Konten bleiben. Der Termin steht bei jeder archivierten Con; „Wieder aktiv“ hält ihn an. Standard: aus. Schon archivierte Cons zählen ab dem Update. (Migrationen 0029, 0030)
+- **Einladungsliste:** Wer „zu künftigen Cons einladen“ zugestimmt hat, verschwindet nicht mit einer gelöschten Con (automatisch oder von Hand). Vor dem Löschen kommen Name und E-Mail in eine eigene Einladungsliste; unter Teilnehmende › Einladungen steht sie als Quelle „Einladungsliste (aus gelöschten Cons)“. Wer sich von Einladungen abmeldet, wird auch dort gelöscht.
+- **Einladungen bei der Anmeldung: aktiv Ja oder Nein.** Statt eines Hakens fragt die Anmeldung „Sollen wir dich zu künftigen Cons per E-Mail einladen?“ mit „Ja, gern“ / „Nein“ – beantworten ist Pflicht, vorausgewählt ist nichts (ein vorab gesetzter Haken wäre nach DSGVO keine gültige Einwilligung). Beim Ändern bleibt die bisherige Antwort.
+- Anleitungen, README und Datenschutz-Vorlage nachgezogen.
+
+## 0.26.1 – Dezember 2026
+
+- Zimmerplan und Vorschlag: Zeichen statt Buchstaben – ♀️ weiblich, ♂️ männlich, ⚧️ divers (? = keine Angabe), 🚭 Nichtraucher, 🚬 Raucher.
+
+## 0.26.0 – Dezember 2026
+
+- **Geschlecht und Rauchen bei Übernachtung:** Die Anmeldung fragt je Übernachtungsgast das Geschlecht ab (weiblich, männlich; **„divers“ nur, wenn ein Admin es unter Übernachtung & Zimmer anbietet**) und freiwillig, ob jemand raucht. Tagesgäste werden nicht gefragt.
+- **Automatisch zuordnen** berücksichtigt das: gemeinsame Anmeldungen und Wunsch-Zimmerpartner gehen weiter vor; alle anderen kommen nach Geschlecht zusammen (Männer zu Männern, Frauen zu Frauen, divers zu divers) und möglichst Nichtraucher zu Nichtrauchern, Raucher zu Rauchern – das Geschlecht hat Vorrang. Ist kein passendes Zimmer frei, bleibt die Person offen („bitte von Hand entscheiden“) statt gemischt.
+- Verwaltung: Geschlecht und Rauchen stehen bei jeder Person und lassen sich nachtragen (ältere Anmeldungen haben keine Angabe); im Zimmerplan und im Vorschlag als Kürzel (w/m/d, NR, 🚬); Zählung in der Übersicht; in der CSV.
+- Datenschutz: Beides wird nach der Con mit den übrigen Anmeldedaten gelöscht; Datenschutz-Vorlage ergänzt. Testdaten-Skript angepasst (Geschlecht, Rauchen, neues Preismodell).
+- Anleitung für Veranstalter (jetzt 5 Seiten), Anleitung für Admins, Orga-Hinweise und README nachgezogen.
+
+## 0.25.1 – Dezember 2026
+
+- „Zimmerart bei der Anmeldung wählen“: Die Erklärung zeigt immer beide Fälle – „An“ und „Aus“ je in einer eigenen Zeile, der eingestellte ist markiert (✓). Kürzer und ohne Verweise.
+
+## 0.25.0 – Dezember 2026
+
+- **Preisfelder passend zur Verpflegung:** Unter „Verpflegung & Preise“ erscheinen nur die Felder, die gebraucht werden – für Übernachtung und Tagesgäste gleich: Verpflegung „immer dabei“ → **ein Preis inkl. Verpflegung**; „wählbar“ → **Preis ohne und Preis mit Verpflegung**; keine Verpflegung → ein Preis. Die Felder wechseln sofort mit der Auswahl, die Beispiele rechnen mit.
+- Der Aufschlag „Verpflegung pro Tag“ entfällt. Bestehende Preise werden beim Update (Migration 0027) so umgerechnet, dass dieselben Beträge herauskommen.
+- Tagesgäste: „Pflicht“ heißt jetzt „Immer dabei“ (wie bei Übernachtung). Kosten und Anmeldeseite sagen „inkl. Verpflegung“ bzw. „mit Verpflegung“; je Person eine Kostenzeile.
+- Hinweis in der Verwaltung, wenn bei „wählbar“ ein Preis mit Verpflegung fehlt.
+
+## 0.24.0 – Dezember 2026
+
+- **Zusage und Warteliste nur für Admins:** Über einen Orga-Link lassen sich Anmeldungen ansehen, bezahlt/Helfer/Bemerkungen pflegen und stornieren – Zusage, Warteliste, Nachrücken und Ghosten vergeben nur Admins (auch auf dem Server geprüft).
+- **Übernachtung: Preis je Zimmerart oder ein Preis für alle** (Verpflegung & Preise). Bei „je Zimmerart“ gibt es für jede Zimmerart eigene Felder; ohne Zimmerwahl gilt immer ein Preis.
+- **Testdaten:** `tools/testdaten/testdaten.mjs` füllt eine Con zum Ausprobieren bis ca. 80 % (Anmeldungen, Pinnwand, Tische, Mitbringspiele, Flohmarkt) und löscht alles wieder restlos. An Adressen `…@testdaten.invalid` geht nie eine Mail.
+- Anleitung für Admins, Orga-Hinweise und README nachgezogen.
+
+## 0.23.0 – Dezember 2026
+
+- **Belegung und Betten:** Eine Zimmerart hat jetzt eine **Belegung** (so viele Personen kommen normal in ein Zimmer) und **Betten** (so viele gehen höchstens) – z. B. 5-Bett-Zimmer, normal mit 2 belegt. Die Anmeldung und „Automatisch zuordnen“ rechnen mit der Belegung; im Zimmerplan kann die Orga von Hand bis zur Bettenzahl mehr eintragen (mit Hinweis „über der Belegung“). Einzelne Zimmer können eine andere Bettenzahl haben (Übernachtung & Zimmer › „Zimmer ändern“).
+- **Keine Gesamt-Höchstzahl mehr:** Plätze sind Übernachtung (Belegung aller Zimmer) und Tagesgäste pro Tag. Die Warnung vor einer Zusage kommt aus derselben Rechnung wie die Liste.
+- **Alle Preise unter „Verpflegung & Preise“:** Die Preise je Zimmerart stehen nicht mehr beim Zimmer, sondern bei den übrigen Preisen (gespeichert mit der Speichern-Leiste).
+- Behoben: In „Zimmer ändern“ sprang die Bettenzahl beim Pfeil nach oben auf 1, und der Bereich klappte zu. Das Feld zeigt jetzt die echte Bettenzahl, speichert beim Verlassen und bleibt offen.
+- Anleitung für Admins und README nachgezogen.
+
+## 0.22.0 – Dezember 2026
+
+- **Übernachtung und Tagesgäste getrennt:** Die Übernachtungsplätze sind die Betten der Zimmer; für Tagesgäste gibt es eine eigene Höchstzahl **pro Tag** (Anmeldung einrichten › Anmeldung). Die Höchstzahl insgesamt ist jetzt freiwillig.
+- **Betten je Zimmer:** Zimmerarten haben eine Standard-Bettenzahl (z. B. 2); einzelne Zimmer können abweichen – z. B. ein Mehrbettzimmer mit 4 Betten (Übernachtung & Zimmer › „Zimmer ändern“). Alle Zählungen, der Zimmerplan und die Anmeldung rechnen mit den echten Betten.
+- **Warteliste mit Höchstzahl:** Bei automatischer Platzvergabe („Plätze vergibt die Orga“ aus) wird getrennt geprüft, ob Betten bzw. Tagesplätze des Tages frei sind; sonst Warteliste bis zur eingestellten Zahl (0 = keine Warteliste). Ist auch sie voll, ist keine Anmeldung mehr möglich – die Anmeldeseite entschuldigt sich („ausgebucht“). Volle Tage sind beim Tagesgast markiert. Die Orga kann trotzdem eintragen.
+- **Ohne Zimmerwahl** (Schalter „Zimmerart bei der Anmeldung wählen“): Bei der Anmeldung gibt es nur „Übernachtung“ und Wunsch-Zimmerpartner; der Preis pro Nacht (ohne/mit Essen) steht unter Verpflegung & Preise.
+- **Zimmer automatisch zuordnen** (Zimmerplan › „Vorschlag machen“): Personen derselben Anmeldung und Wunsch-Zimmerpartner kommen zusammen, in die gebuchte Zimmerart, zu schon eingeteilten Wunschpartnern; Gruppen, die nicht in ein Zimmer passen, werden entlang der Wünsche aufgeteilt. Der Vorschlag lässt sich ansehen und je Person ändern („zu voll“ wird angezeigt) und wird erst mit „Vorschlag übernehmen“ in einem Schritt gespeichert.
+- Hinweise bei Zusagen über die Plätze hinaus (Betten, Tagesgäste je Tag, Höchstzahl) – in der Liste und vor dem Versand.
+- Anleitungen, Orga-Hinweise und README nachgezogen.
+
+## 0.21.1 – Dezember 2026
+
+- Anmeldungen: Die Knöpfe „Zusage + Zahlungsaufforderung“ und „Warteliste + Entschuldigung“ zeigen jetzt, welcher gewählt ist (grün); nochmal tippen schließt ihn.
+- Sammelzusage und Warteliste werden in **einem** Schritt gespeichert: Status und Mailauftrag für alle Ausgewählten gemeinsam – bricht etwas ab, ändert sich nichts und es lässt sich einfach wiederholen.
+- Überbuchung schon vorher sichtbar: Im Mailfeld steht „Danach sind 42 von 40 Plätzen belegt“, und die Rückfrage vor dem Versand warnt („Trotzdem zusagen?“).
+- Zusage-Text: Der Satz „Sobald deine Zahlung eingegangen ist …“ steckt jetzt in {Zahlung} und erscheint nur bei offenem Betrag; Helfer und kostenlose Plätze lesen „Dein Zugang zur Pinnwand kommt in einer separaten E-Mail.“
+- Anleitung für Admins (PDF) neu in docs/.
+
+## 0.21.0 – Dezember 2026
+
+- **Schnellauswahl beim Tisch eröffnen** – neuer Bereich Verwaltung › Pinnwand › „Schnellauswahl“ (Admin und Orga):
+  - Neu eingebaut: **🃏 Fillergames** – 1 Std., 6 Plätze, „Kleine Spiele, während auf andere Mitspieler gewartet wird.“
+  - Kneipenquiz, Blood on the Clocktower und Fillergames lassen sich je Con einzeln ein- und ausblenden.
+  - **Eigene Spiele** für die Con (bis 16): Symbol aus einer Auswahl, Titel, Dauer, Plätze, Beschreibung und ob der Ersteller mitspielt. Ein Tipp beim „Tisch eröffnen“ füllt alles vor; danach lässt sich alles ändern.
+  - „Neue Con aus Vorlage“ übernimmt die Schnellauswahl.
+- Orga-Hinweise, Anleitung für Veranstalter und README nachgezogen.
+
+## 0.20.0 – Dezember 2026
+
+- **Anmeldung in drei Schritten** (Standard, abschaltbar unter Anmeldung einrichten › „Plätze vergibt die Orga“):
+  1. Wer sich anmeldet, bekommt nur eine **Eingangsbestätigung** – ohne Link, ohne Zahlungsinfos. Die Anmeldung steht auf „Eingegangen“.
+  2. Unter Teilnehmende › Anmeldungen hakst du an, wer kommen kann: **Zusage + Zahlungsaufforderung** (Betrag, Verwendungszweck und euer Zahlungstext über den Platzhalter {Zahlung}; Helfer und kostenlose Anmeldungen bekommen „nichts zu überweisen“ und gleich ihren Zugang), oder wer auf die **Warteliste** kommt (mit Entschuldigung). Beide Texte sind vorausgefüllt, als Textbausteine speicherbar und werden vor dem Versand geprüft; verschickt wird über die Warteschlange. Jede dieser Mails enthält den persönlichen Link zur Anmeldung.
+  3. Setzt du „Bezahlt“, kommt automatisch die **Zahlungsbestätigung mit dem Pinnwand-Zugang**.
+- **„✉️ Mail schreiben“** bei jeder Anmeldung: Mail an genau diese Person (oder eine Begleitperson mit eigener Adresse), mit Platzhaltern und Textbausteinen. Ohne Mailversand öffnet sich das Mailprogramm.
+- Der Link auf dem Gerät der Anmeldung bleibt gültig, auch wenn die Orga eine Mail mit neuem Link schickt (z. B. beim Nachrücken).
+- **Unbekannte Con-Adresse** (z. B. Tippfehler): nur noch der Hinweis „Diese Con gibt es nicht“ mit Knopf zur Startseite – keine leere Pinnwand und keine Eingabefelder mehr (Befund aus der QA-Prüfung).
+- „Neue Con aus Vorlage“ übernimmt auch die Einstellung „nur Nicknamen“. Namen und PINs gehören weiterhin nur zu ihrer Con.
+- Orga-Hinweise, Anleitung für Veranstalter und README nachgezogen.
+
+## 0.19.0 – Dezember 2026
+
+- **Namen nach einem Schema:** Überall, wo man sich auf der Pinnwand einträgt (Tisch eröffnen, Mitspielen, Wiedererkennen, Spiele, Flohmarkt, Mitspieler ohne Handy, Person anlegen), gibt es Vorname und Nachname. Angezeigt wird „Anna Al.“, bei Gleichstand „Anna Alb.“, der Nickname freiwillig in Klammern. Wieder anmelden geht mit Vor- und Nachnamen und PIN.
+- **Nur Nicknamen** (Pinnwand › Personen & PINs): Dann ist der Nickname der Name, Vor- und Nachname werden auf der Pinnwand nicht abgefragt; in der Anmeldung ist der Nickname Pflicht. Bestehende Namen bleiben, ändern geht je Person.
+- **Helfer, ohne Kosten:** eigener Haken je Anmeldung statt Betrag 0 (bisher mit 0 € eingetragene Anmeldungen gelten als Helfer). Schon beim Einladen anhakbar: Die Einladungsmail sagt, dass sie nichts zahlen, die Anmeldeseite zeigt es, und die Anmeldung ist gleich kostenlos.
+- **Ankunft** (Teilnehmende): alle bestätigten Personen alphabetisch, „angekommen“ zum Abhaken, daneben das zugewiesene Zimmer. In der Anmeldeliste gibt es den Haken nicht mehr.
+- **Allergien, vegan, vegetarisch:** „🌾 Allergie!“ hinter dem Namen in der Anmeldeliste (Filter „Mit Allergie“); in Küche und Essensplan oben deutlich mit Namen, auch im Küchen-Ausdruck – ebenso, wer vegan oder vegetarisch isst.
+- **Vergangene Cons:** Die Startseite hat vier Bereiche: laufende und kommende, Entwürfe, vergangene (eine Woche nach dem Ende für alle sichtbar), archivierte (nur Admins). Archiviert wird automatisch; alle anderen sehen bei einer archivierten Con nur „Diese Con ist vorbei“.
+- Einladungen zeigen den aktuellen Stand der Anmeldung (vorher blieb nach dem Öffnen der Anmeldung im selben Fenster „noch nicht offen“ stehen).
+- Datenschutz-Vorlage, Aushang, Orga-Hinweise, Anleitung für Veranstalter und README nachgezogen.
+
+## 0.18.0 – Dezember 2026
+
+- **Startseite in drei Bereichen:** „Laufende und kommende Cons“, „Entwürfe“ (nur Admins) und „Archivierte Cons“ (neueste zuerst). Archivierte Cons tragen das Abzeichen „Archiviert“, vorbei, aber noch nicht archiviert: „Vorbei“. Admins sehen alle drei Bereiche immer, leere mit kurzem Hinweis.
+- **Admin-/Orga-Balken auf der Pinnwand:** kurz „🛡️ Admin“ bzw. „🛡️ Orga“; als Admin neuer Knopf **„🏠 Startseite“**; der Knopf zum Beenden heißt jetzt **„Admin-Modus beenden“** bzw. **„Orga-Modus beenden“**.
+- **Zimmernamen** (Anmeldung einrichten › Übernachtung & Zimmer) sind deutlich als aufklappbar zu erkennen: „✏️ Zimmernamen ändern“ mit Pfeil und kurzer Anleitung.
+- Archivierte Cons: Die Pinnwand meldet beim Öffnen keinen Fehler mehr.
+
+## 0.17.0 – Dezember 2026
+
+- **Übersichtlicheres Menü in der Verwaltung:** Links stehen nur noch die fünf Gruppen **Con**, **Anmeldung einrichten**, **Teilnehmende**, **Pinnwand** und **Admin**, jede mit einer kurzen Zeile, was drin ist, und der Zahl der Bereiche. Ein Klick klappt eine Gruppe auf und die anderen zu. „Anmeldung einrichten“ steht jetzt vor „Teilnehmende“. Am Handy dieselbe Liste mit großen Feldern; „‹ Alle Bereiche“ führt zurück, die zuletzt offene Gruppe bleibt offen. Wer über einen Link direkt in einen Bereich springt, sieht dessen Gruppe aufgeklappt.
+- „Spiele & Flohmarkt“ steht jetzt in der Gruppe Pinnwand, „Alle Cons“ und „Bug melden / Wunsch“ in der Gruppe Admin.
+- **Orga-Hinweise, Anleitung für Veranstalter und README** beschreiben das neue Menü; alle Wege heißen jetzt so wie im Menü (z. B. „Pinnwand › Mitteilungen“, „Admin › Orga-Links“). Korrigiert: Logo und Favicon stehen unter „Con › Name & Aussehen“.
+
+## 0.16.1 – Dezember 2026
+
+- **Aushang passt sich an:** Ist die Pinnwand nur für Angemeldete, erklärt er „Anmelden“ mit Benutzername und Passwort, „Einmal anmelden – angemeldet bleiben“ und hilft bei fehlender Zugangs-Mail, vergessenem Passwort und neuem Handy. Offen bleibt es bei Name + PIN.
+- **Orga-Hinweise** nachgezogen: Konten und Zugangs-Mail, wer auf die Pinnwand darf, Person anlegen, Mitspieler aus der Liste, Textbausteine, Teilnehmer-Konten, Bug melden – weiter auf zwei Seiten.
+- **Anleitung für Veranstalter** (PDF): neuer Abschnitt „Teilnehmende, Konten und Pinnwand“, Textbausteine, Bug melden; die PDF-Vorlagen (druck/build_pdfs.py) mit denselben Texten.
+
+## 0.16.0 – Dezember 2026
+
+- **Pinnwand nur für Angemeldete** (Verwaltung › Personen & PINs › „Wer darf auf die Pinnwand?“): automatisch zu, sobald die Con eine Anmeldung nutzt – oder fest offen/zu. Dann trägt sich niemand mehr selbst mit Name + PIN ein; Teilnehmende melden sich mit ihrem Konto an. Wer noch nicht angemeldet ist, landet beim Tippen auf „Tisch eröffnen“, „Mitspielen“ oder „Spiele eintragen“ gleich bei der Anmeldung.
+- **Person anlegen** für Helfer und Gäste ohne Anmeldung (Name + PIN von der Orga).
+- **Mitspieler aus der Liste:** Beim Eintragen grenzt sich die Liste der Personen beim Tippen ein; bei geschlossener Pinnwand gehen nur Personen aus der Liste. Aus der Liste gewählt = keine Rückfrage „gibt es schon“.
+- **Angemeldete Person vorbelegt:** Beim Tisch-Eröffnen und Mitspielen steht die angemeldete Person schon im Namensfeld (mit Konto zuerst); „Auf die Pinnwand“ aus der Anmeldung läuft bei geschlossener Pinnwand über das Konto.
+- Personen mit Konto erscheinen nicht mehr als „ohne Handy eingetragen“; in Personen & PINs steht „Konto ✓“.
+- **Bug melden / Wunsch** (Verwaltung › Admin, unter „Alle Cons“): geht über den Mailversand an den Entwickler, sonst öffnet sich das Mailprogramm mit fertigem Text; Gerät und Browser sind vorbelegt.
+- Der Knopf unten auf der Pinnwand heißt jetzt einheitlich **„Anmelden & Benachrichtigungen“** (auch in Mails und Aushang).
+- Seitenleiste der Verwaltung: unten mehr Luft.
+
+## 0.15.0 – Dezember 2026
+
+- **Teilnehmer-Konten** mit Benutzername und Passwort – über alle Cons hinweg: Sobald eine Anmeldung **bezahlt** ist (oder kostenlos bestätigt), kommt eine Mail mit Zahlungsbestätigung, Benutzername und Link zum **Passwort-Festlegen** (nie ein Passwort per Mail). Begleitpersonen ohne eigene Adresse stehen in derselben Mail.
+- **Anzeigename** auf der Pinnwand: Vorname + 2 Buchstaben des Nachnamens („Anna Al.“), bei Gleichstand ein Buchstabe mehr; Nickname in Klammern. Lange Namen werden mit „…“ gekürzt.
+- **Anmelden auf der Pinnwand** unter „Konto & Benachrichtigungen“ – das Handy bleibt angemeldet, auch für künftige Cons (dort automatisch, sobald die Anmeldung bezahlt ist). Passwort vergessen per Mail, Passwort ändern, abmelden, **Konto löschen**.
+- **Zwei-Faktor für Teilnehmende** schaltet der Admin: aus, freiwillig oder Pflicht.
+- Verwaltung: je Anmeldung Stand des Zugangs und **„Zugang (erneut) schicken“** (ohne Mailversand: Links zum Weitergeben); **„Zugang an alle schicken“** für bezahlte Anmeldungen von vor den Konten; Admin › **Teilnehmer-Konten** (zurücksetzen, löschen).
+- Storno oder gelöschte Anmeldung beendet den Zugang zu dieser Con; das Konto bleibt. Datenschutz-Vorlage ergänzt.
+- Startseite: „E-Mail-Versand ändern“, wenn er schon eingerichtet ist, mit deutlichem ✓.
+- **Behoben:** Nach „Anmeldedaten löschen“ blieben Anmeldungen und Zimmerplan bei „Lädt …“ hängen. Gelöschte Anmeldungen haben jetzt einen eigenen Status: Sie zählen nirgends mehr als angemeldet (Liste, Plätze, Rundmail, Zugang) und dienen nur noch als Quelle für Einladungen.
+- Die Pinnwand bleibt in dieser Version offen wie bisher (Name + PIN geht weiter).
+
+## 0.14.0 – Dezember 2026
+
+- **Textbausteine** für Rundmails und Einladungen: speichern, laden, überschreiben, löschen – gelten für alle Cons (praktisch für die nächste Con).
+- **Platzhalter** wie {Vorname}, {Name}, {Nummer}, {Betrag}, {Con}, {Con-Datum}, {Anmeldeschluss}, {Zahlungsinfo}, {Info}, {Anmeldelink}, {Pinnwand} – per Knopf einsetzen, auch im Betreff.
+- **Prüfung vor dem Versand:** Unbekannte Platzhalter oder leere Werte (z. B. kein Anmeldeschluss eingetragen, Adresse ohne Vornamen) – dann geht **nichts** raus, sondern eine Meldung sagt, was fehlt und wo man es einträgt. Schon beim Schreiben steht ein Hinweis unter dem Text.
+- **Einladungen als vollständiger Brief** mit eigenem Betreff; die App hängt nur den persönlichen Anmeldelink und den Abmelde-Link an. Ein Einladungstext für „von Hand“ und „frühere Cons“.
+- **Updates gleich nach dem Einrichten vorbereiten:** Die Startseite bietet die Update-Funktion an, bis sie eingerichtet ist (oder „Brauche ich nicht“).
+
+## 0.13.3 – Dezember 2026
+
+- **Benachrichtigungen einfacher:** Die Pinnwand fragt einmal im passenden Moment („Benachrichtigungen einschalten?“) – nach dem Anmelden mit Name + PIN, beim Eintragen und auf der Warteliste. Ein Tipp genügt.
+- **„PIN & Benachrichtigungen“** (unten auf der Pinnwand): zeigt, ob Benachrichtigungen auf diesem Gerät an sind, mit Einschalten, **Test senden** und Ausschalten – samt Hinweis, was zu tun ist (iPhone: erst zum Home-Bildschirm, blockiert: wo man es erlaubt).
+- Hat der Server ein Gerät nicht gespeichert, heißt es nicht mehr fälschlich „Benachrichtigungen an“.
+
+## 0.13.2 – Dezember 2026
+
+- **Daten löschen auch vor der Con** (Admin › Daten nach der Con), z. B. Test- oder importierte Daten – mit deutlicher Warnung, dass dann alles gelöscht wird.
+- **Orga-Hinweise als echte A4-Seiten:** schon in der Vorschau auf Blätter aufgeteilt, so wie sie gedruckt werden – mit Fußzeile und „Seite x von y“ auf jeder Seite, jetzt auch in Safari.
+
+## 0.13.1 – Dezember 2026
+
+- **Update-Hinweis führt direkt zu GitHub:** Einmal die Adresse des eigenen GitHub-Projekts eintragen, dann bringt „Update holen (GitHub)“ direkt an die richtige Stelle (GitHub fragt vorher nach der Anmeldung).
+- **Update-Funktion einrichten mit einem Klick:** Kopien vom Deploy-Knopf bringen „Update holen“ nicht mit – der Hinweis öffnet die fertige Datei auf GitHub, nur noch „Commit changes“.
+
+## 0.13.0 – Dezember 2026
+
+- **Mehrere Admins:** Anmeldung mit **Benutzername** und Passwort. Der Haupt-Admin (wer eingerichtet hat) lädt unter Verwaltung › Admin › **Admins** weitere ein: Einladungslink (7 Tage, einmal gültig), die Person legt ihr eigenes Passwort fest. Zugang zurücksetzen (neuer Link) und Entfernen wirken sofort auf allen Geräten. Jeder Admin hat seine eigene Zwei-Faktor-Anmeldung.
+- Bisheriger Admin heißt nach dem Update **„admin“** – unter Admin-Zugang änderbar. Solange es nur einen Admin gibt, geht die Anmeldung auch ohne Benutzernamen.
+- **Neuer Wiederherstellungscode** jederzeit unter Admin-Zugang (mit aktuellem Code aus der App).
+- **„Will ich spielen“ bei mitgebrachten Spielen:** Wer bestätigt angemeldet ist und bezahlt hat, zeigt Interesse; neben jedem Spiel zeigt eine **Heatmap**, wie viele es spielen wollen. Sortierung „Beliebteste zuerst“. Bei Cons ohne Anmeldung dürfen alle auf der Pinnwand.
+- Aushang, Orga-Hinweise und Anleitung für Veranstalter nachgezogen.
+
+## 0.12.0 – Dezember 2026
+
+- **Verwaltung übersichtlicher:** Bereiche gruppiert nach Con, Teilnehmende, Anmeldung einrichten, Pinnwand und Admin; „Spielräume & Tische“ an einer Stelle (Räume und Felder beim Tisch eröffnen). Die Leiste links scrollt für sich und bleibt beim Anklicken stehen.
+- **Drucken über mehrere Seiten:** Listen im A4-Querformat mit wiederholtem Tabellenkopf, Fußzeile und Seitenzahl „Seite x von y“; Orga-Hinweise und Namensschilder ohne leere Seiten.
+- **Essensplan: was es gibt** – je Mahlzeit für normal, vegetarisch und vegan (je nach Einstellung). Steht nur auf der Pinnwand, wenn etwas eingetragen ist.
+- **E-Mail-Versand einrichten** direkt auf der Startseite (als Admin): Anleitung Schritt für Schritt, Skript mit fertigem geheimen Schlüssel zum Kopieren, Testmail. Längere Rundmails möglich (bestehende Mail-Skripte dafür neu einfügen).
+- **Farbschema auf der Startseite:** automatisch wie die laufende oder nächste Con, oder fest gewählt.
+- **Zwei-Faktor gleich bei der Einrichtung** anbieten, mit **Wiederherstellungscode** zum Ausdrucken (gilt einmal, falls das Handy weg ist).
+- Export & Druck: alle Knöpfe einheitlich.
+
+## 0.11.0 – Dezember 2026
+
+- **Meine Daten löschen:** Teilnehmende löschen ihre Anmeldung samt Angaben selbst („Meine Anmeldung“ › Meine Daten löschen; nicht wenn schon bezahlt).
+- **Namensschilder** zum Drucken (90 × 55 mm, 10 pro Seite, Nickname groß).
+- **Teilnehmerliste nach Anreisetag** für den Check-in.
+- **Unter 18:** Minderjährige melden sich nur mit volljähriger Aufsichtsperson vor Ort an (von der Orga abschaltbar); steht in Liste, CSV und Teilnehmerliste.
+- Schmale Handys (ab 320 Pixel): nichts ragt mehr über den Rand.
+
+## 0.10.0 – Dezember 2026
+
+- **Anmeldung zur Con:** Formular mit Begleitpersonen, Tagesgast oder Übernachtung, Zimmerarten, Verpflegung (vegetarisch/vegan), Kosten automatisch, Warteliste, „Meine Anmeldung“ zum Ändern und Stornieren.
+- **Verwaltungsseite** für Handy, iPad und PC („⚙️ Einstellungen“): alle Einstellungen der Pinnwand und der Anmeldung an einem Ort.
+- **Teilnehmende:** Liste mit bezahlt, Bemerkungen, Zimmerplan, Check-in, CSV, Teilnehmerliste mit Schlüsselausgabe zum Drucken, Einladungen an frühere Teilnehmende, **Rundmail** an alle Angemeldeten.
+- **Essen:** Essensplan je Tag, **Küchenübersicht** (wer isst wann mit), Essen aus der Anmeldung auf der Pinnwand, Abfrage „Mittag am letzten Tag“.
+- **Pinnwand:** Anmeldung und Pinnwand verknüpft („Auf die Pinnwand“), Felder beim Tisch eröffnen wählbar (z. B. „Tisch-Nr.“), Farbschema je Con.
+- **Push-Benachrichtigungen** auch bei Mitteilungen der Orga und neuen Essensabfragen.
+- **Aushang und Orga-Hinweise** direkt aus der Verwaltung drucken oder als PDF sichern.
+- **Admin-Zugang:** Zwei-Faktor-Anmeldung, „Passwort vergessen?“ mit dem Einrichtungscode.
+- **Datenschutz:** Vorlage für den Datenschutzhinweis, Daten nach der Con löschen.
+- **Updates:** GitHub-Aktion „Update holen“.

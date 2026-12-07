@@ -1,0 +1,594 @@
+import { defaultRegSettings } from './module/anmeldung/registration';
+import pkg from '../package.json';
+import type { Env } from './env';
+import { moduleRoute, withModules } from './modules';
+import { modulesOf } from './modulkatalog';
+import { ApiError, bearer, json, readBody } from './http';
+import { PBKDF2_ITERATIONS, hashPassword, randomToken, safeEqual, sha256Hex, verifyPassword } from './crypto';
+import { conInput, password, text } from './validate';
+import { checkLock, clearFails, clientIp, recordFail } from './lock';
+import { handleConApi } from './conapi';
+import { archiveAtMs, archiveDeleteMonths, autoArchive, deleteAtMs, deleteConStmts, dueForArchive, type ConRow } from './con';
+import { pushKey } from './module/pinnwand/push';
+import { getMailCfg, mailBudget, mailCfg, saveMailCfg, sendMail, testMail } from './mail';
+import { base32Encode, groupSecret, newSecret, otpauthUri, verifyCode } from './totp';
+import { qrSvg } from './qr';
+import { themeCss, themeOf, validTheme } from './theme';
+import { accountDelete, accountInfo, accountLogout, accountPassword, accountUsername, accountTfaDisable, accountTfaEnable, accountTfaStart, adminAccountDelete, adminAccountMode, adminAccountReset, adminAccounts } from './module/konten/accounts';
+
+export const VERSION: string = pkg.version;
+/** Bugs und Wünsche gehen an den Entwickler der Con-Verwaltung. */
+export const FEEDBACK_TO = 'jp@jpfa.eu';
+const SESSION_MS = 30 * 864e5;           // Admin bleibt 30 Tage angemeldet
+
+type Handler = (req: Request, env: Env, url: URL) => Promise<Response>;
+
+const lockKey = (req: Request, target: string) => target + ':' + clientIp(req);
+
+/* ---------- Sitzungen ---------- */
+async function newSession(env: Env, kind: string, adminId: number | null = null) {
+  const token = randomToken(), now = Date.now();
+  const stmt = env.DB.prepare('INSERT INTO sessions (token_hash, kind, con_id, expires_ms, created_ms, admin_id) VALUES (?, ?, NULL, ?, ?, ?)')
+    .bind(await sha256Hex(token), kind, now + SESSION_MS, now, adminId);
+  return { token, expiresMs: now + SESSION_MS, stmt };
+}
+interface AdminRow {
+  id: number; username: string; owner: number; pw_hash: string; pw_salt: string; iterations: number;
+  totp_secret: string; totp_pending: string; totp_last: number; totp_recovery: string;
+  invite_hash: string; invite_expires: number; created_ms: number; created_by: number | null; last_login_ms: number;
+}
+/** Angemeldeter Admin (Sitzung gehört zu einem noch vorhandenen Admin mit Passwort) – sonst null. */
+async function currentAdmin(req: Request, env: Env): Promise<(AdminRow & { tokenHash: string }) | null> {
+  const t = bearer(req);
+  if (!t) return null;
+  const th = await sha256Hex(t);
+  const a = await env.DB.prepare(
+    `SELECT a.* FROM sessions s JOIN admins a ON a.id = COALESCE(s.admin_id, 1)
+     WHERE s.token_hash = ? AND s.kind = 'admin' AND s.expires_ms > ? AND a.pw_hash != ''`).bind(th, Date.now()).first<AdminRow>();
+  return a ? { ...a, tokenHash: th } : null;
+}
+const isAdmin = async (req: Request, env: Env) => !!(await currentAdmin(req, env));
+async function requireAdmin(req: Request, env: Env) {
+  const a = await currentAdmin(req, env);
+  if (!a) throw new ApiError(401, 'Bitte als Admin anmelden.');
+  return a;
+}
+async function requireOwner(req: Request, env: Env) {
+  const a = await requireAdmin(req, env);
+  if (!a.owner) throw new ApiError(403, 'Weitere Admins verwaltet nur der Haupt-Admin.');
+  return a;
+}
+/** Benutzername: 3–32 Zeichen, Buchstaben, Ziffern, Punkt, Bindestrich, Unterstrich (Groß/klein egal). */
+function username(v: unknown): string {
+  const u = String(v ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9äöüß._-]{3,32}$/.test(u)) throw new ApiError(400, 'Der Benutzername braucht 3 bis 32 Zeichen: Buchstaben, Ziffern, Punkt, Bindestrich oder Unterstrich, ohne Leerzeichen.');
+  return u;
+}
+const isUniqueUser = (e: unknown) => /UNIQUE constraint failed: admins\.username/i.test(String((e as Error)?.message || e));
+const INVITE_MS = 7 * 864e5;
+/** Wiederherstellungscode: 20 Zeichen Base32 in Fünfergruppen (100 Bit); gespeichert wird nur der Prüfwert. */
+const recoveryNorm = (v: unknown) => String(v ?? '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+const isRecovery = (v: unknown) => recoveryNorm(v).length === 20;
+function newRecovery() { const c = base32Encode(crypto.getRandomValues(new Uint8Array(13))).slice(0, 20); return c.replace(/(.{5})(?=.)/g, '$1-'); }
+const ownerRow = (env: Env) => env.DB.prepare('SELECT * FROM admins WHERE owner = 1').first<AdminRow>();
+const pwOk = (a: AdminRow, pw: unknown) => !!a.pw_hash && verifyPassword(String(pw ?? ''), { hash: a.pw_hash, salt: a.pw_salt, iterations: a.iterations });
+const setupCodeOk = (env: Env) => !!env.SETUP_CODE && env.SETUP_CODE.length >= 12;
+/** Code aus der Authenticator-App prüfen und als benutzt merken (bedingtes UPDATE: derselbe Code gilt nie zweimal). */
+async function useCode(env: Env, a: AdminRow, code: unknown): Promise<boolean> {
+  const step = await verifyCode(a.totp_secret, code, Date.now(), a.totp_last);
+  if (step === null) return false;
+  const r = await env.DB.prepare('UPDATE admins SET totp_last = ? WHERE id = ? AND totp_last < ?').bind(step, a.id, step).run();
+  return r.meta.changes > 0;
+}
+const TFA_OFF = "totp_secret = '', totp_pending = '', totp_last = 0, totp_recovery = ''";
+const CODE_WRONG = 'Der Code aus der Authenticator-App stimmt nicht oder wurde schon benutzt. Bitte den nächsten Code eingeben.';
+const setupDone = async (env: Env) => !!(await env.DB.prepare('SELECT 1 AS ok FROM admins WHERE owner = 1').first());
+/** Andere Anmeldungen dieses Admins beenden (diese bleibt). */
+const endOtherSessions = (env: Env, a: { id: number; tokenHash: string }) =>
+  env.DB.prepare("DELETE FROM sessions WHERE kind = 'admin' AND COALESCE(admin_id, 1) = ? AND token_hash != ?").bind(a.id, a.tokenHash);
+const adminInfo = (a: AdminRow) => ({ id: a.id, username: a.username, owner: !!a.owner });
+/** Offene, noch gültige Einladung zum Link-Token. */
+async function inviteRow(env: Env, token: unknown): Promise<AdminRow | null> {
+  const t = String(token ?? '').trim();
+  if (t.length < 20 || t.length > 100) return null;
+  return env.DB.prepare("SELECT * FROM admins WHERE invite_hash = ? AND invite_hash != '' AND invite_expires > ?").bind(await sha256Hex(t), Date.now()).first<AdminRow>();
+}
+async function instanceName(env: Env): Promise<string> {
+  const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'instance_name'").first<{ value: string }>();
+  return r ? JSON.parse(r.value) : '';
+}
+
+/** Farbschema der Startseite: fest eingestellt oder automatisch das der aktuellen Con (die nächste oder laufende aktive). */
+async function startTheme(env: Env): Promise<{ theme: string; auto: boolean }> {
+  const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'theme'").first<{ value: string }>();
+  const fixed = r ? validTheme(JSON.parse(r.value)) : null;
+  if (fixed) return { theme: fixed, auto: false };
+  const today = new Date().toISOString().slice(0, 10);
+  const c = await env.DB.prepare("SELECT settings FROM cons WHERE status = 'active' ORDER BY (last_day < ?) , first_day LIMIT 1").bind(today).first<{ settings: string }>();
+  let t = '';
+  try { t = c ? JSON.parse(c.settings || '{}').theme : ''; } catch { /* Standard */ }
+  return { theme: themeOf(t), auto: true };
+}
+
+/* ---------- Cons ---------- */
+const publicCon = (c: ConRow) => ({
+  slug: c.slug, name: c.name, subtitle: c.subtitle, firstDay: c.first_day, lastDay: c.last_day,
+  startTime: c.start_time, endTime: c.end_time, timeZone: c.time_zone, status: c.status,
+  board: modulesOf(c).pinnwand, // Pinnwand aus: Startseite verlinkt die Anmeldung
+});
+function insertCon(env: Env, c: ReturnType<typeof conInput>, status: string, id = crypto.randomUUID()) {
+  return env.DB.prepare(
+    `INSERT INTO cons (id, slug, name, subtitle, first_day, last_day, start_time, end_time, status, created_ms)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, c.slug, c.name, c.subtitle, c.firstDay, c.lastDay, c.startTime, c.endTime, status, Date.now());
+}
+const isUniqueError = (e: unknown) => /UNIQUE constraint failed: cons\.slug/i.test(String((e as Error)?.message || e));
+
+/* ---------- Endpunkte ---------- */
+const routes: Record<string, Handler> = {
+  'GET /api/status': async (_req, env) => {
+    const done = await setupDone(env);
+    return json({ version: VERSION, setupDone: done, setupPossible: !done && setupCodeOk(env), resetPossible: done && setupCodeOk(env), instanceName: await instanceName(env), ...(await startTheme(env)) });
+  },
+  /** Farbschema als CSS (Startseite; gleiche Farben wie bei den Cons). */
+  'GET /api/theme.css': async (_req, _env, url) => new Response(themeCss(themeOf(url.searchParams.get('t'))), { headers: { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=86400' } }),
+  /** Admin: eigenes GitHub-Projekt dieser Instanz (für Links zu „Update holen“), z. B. „anna/con-verwaltung“. */
+  'GET /api/admin/github': async (req, env) => {
+    await requireAdmin(req, env);
+    const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'github_repo'").first<{ value: string }>();
+    const d = await env.DB.prepare("SELECT value FROM settings WHERE key = 'update_dismissed'").first<{ value: string }>();
+    // dismissed: Version, für die der Update-Hinweis ausgeblendet ist (erscheint wieder bei einer neueren)
+    return json({ repo: r ? JSON.parse(r.value) : '', dismissed: d ? JSON.parse(d.value) : '' });
+  },
+  /** Update-Hinweis für diese Version ausblenden (gilt für alle Admins); leer = wieder zeigen. */
+  'POST /api/admin/update-ausblenden': async (req, env) => {
+    await requireAdmin(req, env);
+    const v = String((await readBody(req)).version ?? '').trim();
+    if (v && !/^\d+\.\d+\.\d+$/.test(v)) throw new ApiError(400, 'Ungültige Version.');
+    if (!v) await env.DB.prepare("DELETE FROM settings WHERE key = 'update_dismissed'").run();
+    else await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('update_dismissed', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(v)).run();
+    return json({ ok: true, dismissed: v });
+  },
+  'POST /api/admin/github': async (req, env) => {
+    await requireAdmin(req, env);
+    const raw = String((await readBody(req)).repo ?? '').trim();
+    if (!raw) { await env.DB.prepare("DELETE FROM settings WHERE key = 'github_repo'").run(); return json({ repo: '' }); }
+    if (raw === '-') { // „Brauche ich nicht“: keine Update-Hinweise ohne neue Version
+      await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('github_repo', '\"-\"') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+      return json({ repo: '-' });
+    }
+    // Adresse oder „name/projekt“ annehmen: nur die ersten beiden Teile nach github.com zählen
+    const parts = raw.replace(/^https?:\/\/(www\.)?github\.com\//i, '').split(/[?#]/)[0].split('/').filter(Boolean);
+    const m = parts.length >= 2 ? (parts[0] + '/' + parts[1].replace(/\.git$/i, '')).match(/^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/) : null;
+    if (!m) throw new ApiError(400, 'Bitte die Adresse deines GitHub-Projekts eintragen, z. B. https://github.com/dein-name/con-verwaltung.');
+    const repo = m[1] + '/' + m[2];
+    await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('github_repo', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(repo)).run();
+    return json({ repo });
+  },
+  /** Admin: Namen der Con-Verwaltung ändern (Kopfzeile der Startseite, Browser-Titel, Zwei-Faktor-App, Bug-Meldungen). */
+  'POST /api/admin/name': async (req, env) => {
+    await requireAdmin(req, env);
+    const name = text((await readBody(req)).instanceName, 60, 'einen Namen für eure Con-Verwaltung');
+    await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('instance_name', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(name)).run();
+    return json({ instanceName: name });
+  },
+  /** Admin: Farbschema der Startseite festlegen (null = automatisch wie die aktuelle Con). */
+  'POST /api/admin/theme': async (req, env) => {
+    await requireAdmin(req, env);
+    const t = (await readBody(req)).theme;
+    if (t === null || t === '') await env.DB.prepare("DELETE FROM settings WHERE key = 'theme'").run();
+    else {
+      const v = validTheme(t);
+      if (!v) throw new ApiError(400, 'Bitte ein Farbschema aus der Liste oder eine Farbe wie #1e6b3c wählen.');
+      await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('theme', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(v)).run();
+    }
+    return json(await startTheme(env));
+  },
+
+  /** Einrichtung: einmalig, nur mit Einrichtungscode. Legt Admin-Passwort, Namen der Instanz und die erste Con an. */
+  'POST /api/setup': async (req, env) => {
+    if (!env.SETUP_CODE || env.SETUP_CODE.length < 12)
+      throw new ApiError(503, 'Die Einrichtung ist gesperrt: Der Einrichtungscode (SETUP_CODE) fehlt oder ist kürzer als 12 Zeichen. Bitte im Cloudflare-Dashboard als Secret hinterlegen.');
+    if (await setupDone(env)) throw new ApiError(409, 'Diese Instanz ist schon eingerichtet. Bitte als Admin anmelden.');
+    const lk = lockKey(req, 'setup');
+    await checkLock(env, lk);
+    const b = await readBody(req);
+    if (!(await safeEqual(String(b.setupCode ?? ''), env.SETUP_CODE))) {
+      await recordFail(env, lk);
+      throw new ApiError(403, 'Der Einrichtungscode stimmt nicht.');
+    }
+    const user = String(b.username ?? '').trim() ? username(b.username) : 'admin';
+    const pw = password(b.password);
+    const name = text(b.instanceName, 60, 'einen Namen für eure Con-Verwaltung');
+    const con = conInput((b.con as Record<string, unknown>) || {});
+    const h = await hashPassword(pw), s = await newSession(env, 'admin', 1), now = Date.now();
+    try {
+      await env.DB.batch([ // eine Transaktion: alles oder nichts
+        env.DB.prepare('INSERT INTO admins (id, username, owner, pw_hash, pw_salt, iterations, created_ms) VALUES (1, ?, 1, ?, ?, ?, ?)').bind(user, h.hash, h.salt, h.iterations, now),
+        env.DB.prepare("INSERT INTO settings (key, value) VALUES ('instance_name', ?)").bind(JSON.stringify(name)),
+        insertCon(env, con, 'active'),
+        s.stmt,
+      ]);
+    } catch (e) {
+      if (/UNIQUE constraint failed: admins\.(id|owner)|PRIMARY KEY/i.test(String((e as Error)?.message))) throw new ApiError(409, 'Diese Instanz wurde gerade schon eingerichtet.');
+      throw e;
+    }
+    await clearFails(env, lk);
+    return json({ token: s.token, expiresMs: s.expiresMs, username: user });
+  },
+
+  /** Anmeldung: Benutzername und Passwort, bei eingeschalteter Zwei-Faktor-Anmeldung zusätzlich der Code (ohne Code: {need2fa}, keine Sitzung).
+   *  Ohne Benutzernamen geht es nur, solange es genau einen Admin gibt (so wie vor den weiteren Admins). */
+  'POST /api/admin/login': async (req, env) => {
+    const lk = lockKey(req, 'admin');
+    await checkLock(env, lk);
+    const b = await readBody(req);
+    if (!(await setupDone(env))) throw new ApiError(409, 'Diese Instanz ist noch nicht eingerichtet.');
+    const user = String(b.username ?? '').trim().toLowerCase();
+    let a: AdminRow | null;
+    if (user) a = await env.DB.prepare("SELECT * FROM admins WHERE username = ? AND pw_hash != ''").bind(user).first<AdminRow>();
+    else {
+      const { results } = await env.DB.prepare("SELECT * FROM admins WHERE pw_hash != '' LIMIT 2").all<AdminRow>();
+      if (results.length !== 1) throw new ApiError(400, 'Bitte deinen Benutzernamen eingeben.');
+      a = results[0];
+    }
+    if (!a || !(await pwOk(a, b.password))) {
+      if (!a) await hashPassword(String(b.password ?? '')); // gleich lange Antwortzeit wie bei falschem Passwort
+      await recordFail(env, lk);
+      throw new ApiError(403, user ? 'Benutzername oder Passwort stimmt nicht.' : 'Das Passwort stimmt nicht.');
+    }
+    let recovered = false;
+    if (a.totp_secret) {
+      if (!String(b.code ?? '').trim()) return json({ need2fa: true });
+      if (isRecovery(b.code)) {
+        // Wiederherstellungscode: einmalig – meldet an und schaltet die Zwei-Faktor-Anmeldung ab (danach neu einrichten)
+        if (!a.totp_recovery || !(await safeEqual(await sha256Hex(recoveryNorm(b.code)), a.totp_recovery))) { await recordFail(env, lk); throw new ApiError(403, 'Der Wiederherstellungscode stimmt nicht.'); }
+        await env.DB.prepare(`UPDATE admins SET ${TFA_OFF} WHERE id = ?`).bind(a.id).run();
+        recovered = true;
+      } else if (!(await useCode(env, a, b.code))) { await recordFail(env, lk); throw new ApiError(403, CODE_WRONG); }
+    }
+    await clearFails(env, lk);
+    const s = await newSession(env, 'admin', a.id), now = Date.now();
+    const extra: D1PreparedStatement[] = [env.DB.prepare('UPDATE admins SET last_login_ms = ? WHERE id = ?').bind(now, a.id)];
+    if (a.iterations !== PBKDF2_ITERATIONS) { // ältere Hashes auf die aktuelle Rundenzahl umstellen
+      const h = await hashPassword(String(b.password));
+      extra.push(env.DB.prepare('UPDATE admins SET pw_hash = ?, pw_salt = ?, iterations = ? WHERE id = ?').bind(h.hash, h.salt, h.iterations, a.id));
+    }
+    await env.DB.batch([s.stmt, env.DB.prepare('DELETE FROM sessions WHERE expires_ms < ?').bind(now), ...extra]);
+    return json({ token: s.token, expiresMs: s.expiresMs, username: a.username, ...(recovered ? { recovered: true } : {}) });
+  },
+
+  /** Eigenes Passwort ändern: altes Passwort nötig; eigene andere Anmeldungen enden, diese bleibt. */
+  'POST /api/admin/password': async (req, env) => {
+    const a = await requireAdmin(req, env);
+    const lk = lockKey(req, 'admin');
+    await checkLock(env, lk);
+    const b = await readBody(req);
+    if (!(await pwOk(a, b.current))) {
+      await recordFail(env, lk);
+      throw new ApiError(403, 'Das bisherige Passwort stimmt nicht.');
+    }
+    const pw = password(b.password);
+    if (pw === String(b.current)) throw new ApiError(400, 'Das neue Passwort ist dasselbe wie das alte.');
+    const h = await hashPassword(pw);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE admins SET pw_hash = ?, pw_salt = ?, iterations = ? WHERE id = ?').bind(h.hash, h.salt, h.iterations, a.id),
+      endOtherSessions(env, a),
+    ]);
+    await clearFails(env, lk);
+    return json({ ok: true });
+  },
+  /** Eigenen Benutzernamen ändern. */
+  'POST /api/admin/username': async (req, env) => {
+    const a = await requireAdmin(req, env);
+    const u = username((await readBody(req)).username);
+    try { await env.DB.prepare('UPDATE admins SET username = ? WHERE id = ?').bind(u, a.id).run(); }
+    catch (e) { if (isUniqueUser(e)) throw new ApiError(409, 'Den Benutzernamen „' + u + '“ gibt es schon.'); throw e; }
+    return json({ ok: true, username: u });
+  },
+
+  /** Passwort vergessen: mit dem Einrichtungscode (Secret im Cloudflare-Konto) ein neues Passwort für den Haupt-Admin setzen.
+   *  Schaltet dessen Zwei-Faktor-Anmeldung ab und beendet alle Admin-Anmeldungen (Notfall: auch die der anderen Admins); dieses Gerät ist danach angemeldet. */
+  'POST /api/admin/reset': async (req, env) => {
+    if (!setupCodeOk(env)) throw new ApiError(503, 'Zurücksetzen geht nur mit Einrichtungscode (SETUP_CODE). Bitte im Cloudflare-Dashboard beim Worker unter Einstellungen › Variablen und Secrets ein Secret „SETUP_CODE“ mit mindestens 12 Zeichen anlegen.');
+    const o = await ownerRow(env);
+    if (!o) throw new ApiError(409, 'Diese Instanz ist noch nicht eingerichtet.');
+    const lk = lockKey(req, 'setup');
+    await checkLock(env, lk);
+    const b = await readBody(req);
+    if (!(await safeEqual(String(b.setupCode ?? ''), env.SETUP_CODE!))) {
+      await recordFail(env, lk);
+      throw new ApiError(403, 'Der Einrichtungscode stimmt nicht.');
+    }
+    const pw = password(b.password), h = await hashPassword(pw), s = await newSession(env, 'admin', o.id);
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE admins SET pw_hash = ?, pw_salt = ?, iterations = ?, ${TFA_OFF} WHERE id = ?`).bind(h.hash, h.salt, h.iterations, o.id),
+      env.DB.prepare("DELETE FROM sessions WHERE kind = 'admin'"),
+      s.stmt,
+    ]);
+    await clearFails(env, lk); await clearFails(env, lockKey(req, 'admin'));
+    return json({ token: s.token, expiresMs: s.expiresMs, username: o.username });
+  },
+
+  /* ---------- Zwei-Faktor-Anmeldung (Authenticator-App), je Admin ---------- */
+  'GET /api/admin/2fa': async (req, env) => {
+    const a = await requireAdmin(req, env);
+    return json({ enabled: !!a.totp_secret, recovery: !!a.totp_recovery, resetPossible: setupCodeOk(env), owner: !!a.owner, username: a.username });
+  },
+  /** Einrichtung beginnen: neuer Schlüssel (noch nicht aktiv) mit QR-Code. */
+  'POST /api/admin/2fa/start': async (req, env) => {
+    const a = await requireAdmin(req, env);
+    if (a.totp_secret) throw new ApiError(409, 'Die Zwei-Faktor-Anmeldung ist schon eingeschaltet.');
+    const secret = newSecret(), uri = otpauthUri(secret, (await instanceName(env)) || 'Con-Verwaltung', a.username);
+    await env.DB.prepare('UPDATE admins SET totp_pending = ? WHERE id = ?').bind(secret, a.id).run();
+    return json({ secret: groupSecret(secret), uri, svg: qrSvg(uri, 'QR-Code für die Authenticator-App') });
+  },
+  /** Einschalten: erster Code aus der App bestätigt den Schlüssel. Eigene andere Anmeldungen enden. */
+  'POST /api/admin/2fa/enable': async (req, env) => {
+    const a = await requireAdmin(req, env);
+    const lk = lockKey(req, 'admin');
+    await checkLock(env, lk);
+    const b = await readBody(req);
+    if (!a.totp_pending) throw new ApiError(409, 'Bitte die Einrichtung neu beginnen.');
+    const step = await verifyCode(a.totp_pending, b.code, Date.now(), 0);
+    if (step === null) { await recordFail(env, lk); throw new ApiError(403, 'Der Code stimmt nicht. Bitte prüfen, ob die Uhr des Handys stimmt, und den aktuellen Code eingeben.'); }
+    const recoveryCode = newRecovery();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE admins SET totp_secret = totp_pending, totp_pending = '', totp_last = ?, totp_recovery = ? WHERE id = ?").bind(step, await sha256Hex(recoveryNorm(recoveryCode)), a.id),
+      endOtherSessions(env, a),
+    ]);
+    await clearFails(env, lk);
+    return json({ ok: true, enabled: true, recoveryCode });
+  },
+  /** Neuer Wiederherstellungscode (der alte gilt dann nicht mehr): aktueller Code aus der App nötig. */
+  'POST /api/admin/2fa/recovery': async (req, env) => {
+    const a = await requireAdmin(req, env);
+    const lk = lockKey(req, 'admin');
+    await checkLock(env, lk);
+    if (!a.totp_secret) throw new ApiError(409, 'Die Zwei-Faktor-Anmeldung ist nicht eingeschaltet.');
+    if (!(await useCode(env, a, (await readBody(req)).code))) { await recordFail(env, lk); throw new ApiError(403, CODE_WRONG); }
+    const recoveryCode = newRecovery();
+    await env.DB.prepare('UPDATE admins SET totp_recovery = ? WHERE id = ?').bind(await sha256Hex(recoveryNorm(recoveryCode)), a.id).run();
+    await clearFails(env, lk);
+    return json({ ok: true, recoveryCode });
+  },
+  /** Ausschalten: Passwort und aktueller Code nötig. */
+  'POST /api/admin/2fa/disable': async (req, env) => {
+    const a = await requireAdmin(req, env);
+    const lk = lockKey(req, 'admin');
+    await checkLock(env, lk);
+    const b = await readBody(req);
+    if (!a.totp_secret) return json({ ok: true, enabled: false });
+    if (!(await pwOk(a, b.password))) { await recordFail(env, lk); throw new ApiError(403, 'Das Passwort stimmt nicht.'); }
+    if (!(await useCode(env, a, b.code))) { await recordFail(env, lk); throw new ApiError(403, CODE_WRONG); }
+    await env.DB.prepare(`UPDATE admins SET ${TFA_OFF} WHERE id = ?`).bind(a.id).run();
+    await clearFails(env, lk);
+    return json({ ok: true, enabled: false });
+  },
+
+  /* ---------- Weitere Admins (verwaltet der Haupt-Admin) ---------- */
+  'GET /api/admin/admins': async (req, env) => {
+    const me = await requireAdmin(req, env);
+    const { results } = await env.DB.prepare('SELECT * FROM admins ORDER BY owner DESC, username').all<AdminRow>();
+    const now = Date.now();
+    return json({ me: adminInfo(me), admins: results.map(a => ({
+      ...adminInfo(a), tfa: !!a.totp_secret, pending: !a.pw_hash, inviteValid: !!a.invite_hash && a.invite_expires > now,
+      inviteExpires: a.invite_expires || null, createdMs: a.created_ms, lastLoginMs: a.last_login_ms || null,
+    })) });
+  },
+  /** Admin einladen: legt den Benutzernamen an und liefert einen Einladungslink (7 Tage, einmal gültig). */
+  'POST /api/admin/admins/add': async (req, env) => {
+    const me = await requireOwner(req, env);
+    const u = username((await readBody(req)).username);
+    const token = randomToken(), now = Date.now();
+    try {
+      await env.DB.prepare('INSERT INTO admins (username, owner, invite_hash, invite_expires, created_ms, created_by) VALUES (?, 0, ?, ?, ?, ?)')
+        .bind(u, await sha256Hex(token), now + INVITE_MS, now, me.id).run();
+    } catch (e) { if (isUniqueUser(e)) throw new ApiError(409, 'Den Benutzernamen „' + u + '“ gibt es schon.'); throw e; }
+    return json({ ok: true, username: u, token, expiresMs: now + INVITE_MS });
+  },
+  /** Neuer Einladungslink für einen Admin (z. B. Passwort vergessen, Handy weg): Passwort und Zwei-Faktor werden gelöscht, Anmeldungen enden. */
+  'POST /api/admin/admins/relink': async (req, env) => {
+    const me = await requireOwner(req, env);
+    const id = Number((await readBody(req)).id);
+    const a = await env.DB.prepare('SELECT * FROM admins WHERE id = ?').bind(id).first<AdminRow>();
+    if (!a) throw new ApiError(404, 'Diesen Admin gibt es nicht mehr.');
+    if (a.id === me.id || a.owner) throw new ApiError(400, 'Den eigenen Zugang änderst du unter Admin › „Admin-Zugang“.');
+    const token = randomToken(), now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE admins SET pw_hash = '', pw_salt = '', iterations = 0, ${TFA_OFF}, invite_hash = ?, invite_expires = ? WHERE id = ?`).bind(await sha256Hex(token), now + INVITE_MS, id),
+      env.DB.prepare("DELETE FROM sessions WHERE kind = 'admin' AND admin_id = ?").bind(id),
+    ]);
+    return json({ ok: true, username: a.username, token, expiresMs: now + INVITE_MS });
+  },
+  /** Admin entfernen: Zugang und alle Anmeldungen enden sofort. */
+  'POST /api/admin/admins/delete': async (req, env) => {
+    const me = await requireOwner(req, env);
+    const id = Number((await readBody(req)).id);
+    if (id === me.id) throw new ApiError(400, 'Dich selbst kannst du nicht entfernen.');
+    const r = await env.DB.batch([
+      env.DB.prepare('DELETE FROM admins WHERE id = ? AND owner = 0').bind(id),
+      env.DB.prepare("DELETE FROM sessions WHERE kind = 'admin' AND admin_id = ?").bind(id),
+    ]);
+    if (!r[0].meta.changes) throw new ApiError(404, 'Diesen Admin gibt es nicht mehr.');
+    return json({ ok: true });
+  },
+  /** Einladung prüfen (Seite „Admin-Zugang einrichten“): Benutzername zum Link. */
+  'POST /api/admin/invite/check': async (req, env) => {
+    const lk = lockKey(req, 'invite');
+    await checkLock(env, lk);
+    const a = await inviteRow(env, (await readBody(req)).token);
+    if (!a) { await recordFail(env, lk, 10); throw new ApiError(404, 'Dieser Einladungslink gilt nicht (mehr). Bitte den Haupt-Admin um einen neuen Link.'); }
+    return json({ username: a.username, expiresMs: a.invite_expires, instanceName: await instanceName(env) });
+  },
+  /** Einladung annehmen: eigenes Passwort festlegen; danach angemeldet. Der Link gilt dann nicht mehr. */
+  'POST /api/admin/invite/accept': async (req, env) => {
+    const lk = lockKey(req, 'invite');
+    await checkLock(env, lk);
+    const b = await readBody(req);
+    const a = await inviteRow(env, b.token);
+    if (!a) { await recordFail(env, lk, 10); throw new ApiError(404, 'Dieser Einladungslink gilt nicht (mehr). Bitte den Haupt-Admin um einen neuen Link.'); }
+    const pw = password(b.password), h = await hashPassword(pw), s = await newSession(env, 'admin', a.id), now = Date.now();
+    const r = await env.DB.batch([
+      env.DB.prepare("UPDATE admins SET pw_hash = ?, pw_salt = ?, iterations = ?, invite_hash = '', invite_expires = 0, last_login_ms = ? WHERE id = ? AND invite_hash = ?")
+        .bind(h.hash, h.salt, h.iterations, now, a.id, a.invite_hash),
+      s.stmt,
+    ]);
+    if (!r[0].meta.changes) { // gleichzeitig schon benutzt: Sitzung wieder weg
+      await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(s.token)).run();
+      throw new ApiError(409, 'Dieser Einladungslink wurde gerade schon benutzt.');
+    }
+    await clearFails(env, lk);
+    return json({ token: s.token, expiresMs: s.expiresMs, username: a.username });
+  },
+
+  'POST /api/admin/logout': async (req, env) => {
+    const t = bearer(req);
+    if (t) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(t)).run();
+    return json({ ok: true });
+  },
+
+  /** Admin: Bug melden oder Feature-Wunsch an den Entwickler (über den eingerichteten Mailversand). */
+  'POST /api/admin/feedback': async (req, env) => {
+    const a = await requireAdmin(req, env);
+    const b = await readBody(req), kind = b.kind === 'feature' ? 'Feature' : 'Bug';
+    const text = String(b.text ?? '').replace(/\r\n/g, '\n').trim(), device = String(b.device ?? '').trim().slice(0, 300), sender = String(b.sender ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (text.length < 10) throw new ApiError(400, 'Bitte etwas genauer beschreiben (mindestens 10 Zeichen).');
+    if (text.length > 5000) throw new ApiError(400, 'Bitte kürzer fassen (höchstens 5000 Zeichen).');
+    if (sender.length < 2) throw new ApiError(400, 'Bitte angeben, von wem die Meldung kommt (Absender / Con).');
+    if (!(await mailCfg(env))) throw new ApiError(409, 'Kein Mailversand eingerichtet.', { noMail: true });
+    const lk = 'feedback:' + new Date().toISOString().slice(0, 10);
+    await checkLock(env, lk, 'Heute wurden schon viele Meldungen geschickt – bitte morgen weiter.');
+    await recordFail(env, lk, 20, 864e5);
+    if ((await mailBudget(env)) <= 0) throw new ApiError(429, 'Das Tageskontingent für Mails ist aufgebraucht. Bitte morgen noch einmal.');
+    const origin = new URL(req.url).origin;
+    await sendMail(env, FEEDBACK_TO, 'Con-Verwaltung: ' + kind + ' – ' + sender, text + '\n\n—\nAbsender / Con: ' + sender + '\nGerät / Browser: ' + (device || 'nicht angegeben') +
+      '\nTechnisch: ' + (req.headers.get('user-agent') || '').slice(0, 300) + '\nInstanz: ' + ((await instanceName(env)) || '') + ' (' + origin + ') · Version ' + VERSION + ' · Admin: ' + a.username);
+    return json({ ok: true });
+  },
+  /* ---------- Teilnehmer-Konto (Kopfzeile x-account) ---------- */
+  'GET /api/konto': async (req, env) => accountInfo(req, env),
+  'POST /api/konto/passwort': async (req, env) => accountPassword(req, env),
+  'POST /api/konto/benutzername': async (req, env) => accountUsername(req, env),
+  'POST /api/konto/abmelden': async (req, env) => accountLogout(req, env),
+  'POST /api/konto/loeschen': async (req, env) => accountDelete(req, env),
+  'POST /api/konto/2fa/start': async (req, env) => accountTfaStart(req, env),
+  'POST /api/konto/2fa/enable': async (req, env) => accountTfaEnable(req, env),
+  'POST /api/konto/2fa/disable': async (req, env) => accountTfaDisable(req, env),
+  /* Admin: Teilnehmer-Konten */
+  'GET /api/admin/konten': async (req, env) => { await requireAdmin(req, env); return adminAccounts(env); },
+  'POST /api/admin/konten/modus': async (req, env) => { await requireAdmin(req, env); return adminAccountMode(env, (await readBody(req)).mode); },
+  'POST /api/admin/konten/zuruecksetzen': async (req, env) => { await requireAdmin(req, env); return adminAccountReset(env, (await readBody(req)).id, new URL(req.url).origin); },
+  'POST /api/admin/konten/loeschen': async (req, env) => { await requireAdmin(req, env); return adminAccountDelete(env, (await readBody(req)).id); },
+  'GET /api/push/key': async (req, env) => pushKey(req, env),
+  'GET /api/admin/mail': async (req, env) => { await requireAdmin(req, env); return getMailCfg(env); },
+  'POST /api/admin/mail': async (req, env) => { await requireAdmin(req, env); return saveMailCfg(env, await readBody(req)); },
+  'POST /api/admin/mail/test': async (req, env) => { await requireAdmin(req, env); return testMail(env, await readBody(req)); },
+
+  'GET /api/admin/me': async (req, env) => { const a = await currentAdmin(req, env); return json(a ? { admin: true, ...adminInfo(a) } : { admin: false }); },
+
+  /** Öffentlich: laufende und archivierte Cons; Admin sieht auch Entwürfe. */
+  'GET /api/cons': async (req, env) => {
+    const admin = await isAdmin(req, env);
+    await autoArchive(env); // eine Woche nach dem Ende: archiviert
+    // Entwürfe und archivierte Cons sieht nur der Admin
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM cons ${admin ? '' : "WHERE status = 'active'"} ORDER BY first_day DESC, name`).all<ConRow>();
+    const months = admin ? await archiveDeleteMonths(env) : 0;
+    return json({ cons: results.map(c => ({ ...publicCon(c), ...(admin ? { archiveAtMs: archiveAtMs(c), deleteAtMs: deleteAtMs(c, months) } : {}) })),
+      ...(admin ? { archiveDeleteMonths: months } : {}) });
+  },
+
+  /** Admin: archivierte Cons nach … Monaten automatisch löschen (0 = nie). */
+  'POST /api/admin/archiv-loeschen': async (req, env) => {
+    await requireAdmin(req, env);
+    const n = Number((await readBody(req)).months ?? 0);
+    if (!Number.isInteger(n) || n < 0 || n > 60) throw new ApiError(400, 'Bitte 0 (nie) oder eine Zahl von Monaten wählen.');
+    if (n) await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('archive_delete_months', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(n)).run();
+    else await env.DB.prepare("DELETE FROM settings WHERE key = 'archive_delete_months'").run();
+    return json({ ok: true, months: n });
+  },
+
+  /** Neue Con; mit copyFrom (Kürzel einer bestehenden Con) werden Räume, Aussehen und Einstellungen übernommen. */
+  'POST /api/cons': async (req, env) => {
+    await requireAdmin(req, env);
+    const b = await readBody(req);
+    const c = conInput(b);
+    const status = b.status === 'active' ? 'active' : 'draft';
+    let src: { id: string; subtitle: string; settings: string } | null = null;
+    if (b.copyFrom) {
+      src = await env.DB.prepare('SELECT id, subtitle, settings FROM cons WHERE slug = ?').bind(String(b.copyFrom)).first();
+      if (!src) throw new ApiError(404, 'Die Vorlage gibt es nicht.');
+    }
+    const id = crypto.randomUUID(), stmts: D1PreparedStatement[] = [insertCon(env, c, status, id)];
+    if (src) {
+      let s: Record<string, unknown> = {};
+      try { s = JSON.parse(src.settings || '{}'); } catch { /* leer */ }
+      // Zeitangaben, Essenszeiten und Personen gehören zur alten Con; Aussehen, Tischfelder, Namensregel und Module werden übernommen
+      const keep = { signupOnlyDuring: s.signupOnlyDuring, logoUrl: s.logoUrl, faviconUrl: s.faviconUrl, theme: s.theme, tableFields: s.tableFields, ...(s.nameMode === 'nick' ? { nameMode: 'nick' } : {}), ...(s.quickPicks ? { quickPicks: s.quickPicks } : {}), ...(s.modules && typeof s.modules === 'object' ? { modules: s.modules } : {}) };
+      stmts.push(env.DB.prepare('UPDATE cons SET settings = ?, subtitle = CASE WHEN subtitle = \'\' THEN ? ELSE subtitle END WHERE id = ?').bind(JSON.stringify(keep), src.subtitle, id));
+      stmts.push(env.DB.prepare('INSERT INTO rooms (id, con_id, name, name_key, hint, sort) SELECT lower(hex(randomblob(16))), ?, name, name_key, hint, sort FROM rooms WHERE con_id = ?').bind(id, src.id));
+      stmts.push(...await copyRegistrationSetup(env, src.id, id, c.slug));
+    }
+    try { await env.DB.batch(stmts); }
+    catch (e) { if (isUniqueError(e)) throw new ApiError(409, 'Das Kürzel „' + c.slug + '“ ist schon vergeben.'); throw e; }
+    return json({ ok: true, con: { ...c, status } }, 201);
+  },
+
+  /** Status: Entwurf (nur Admin/Orga sehen sie), aktiv, archiviert (nur noch ansehen). */
+  'POST /api/cons/status': async (req, env) => {
+    await requireAdmin(req, env);
+    const b = await readBody(req), status = String(b.status);
+    if (!['draft', 'active', 'archived'].includes(status)) throw new ApiError(400, 'Ungültiger Status.');
+    const c = await env.DB.prepare('SELECT * FROM cons WHERE slug = ?').bind(String(b.slug ?? '')).first<ConRow>();
+    if (!c) throw new ApiError(404, 'Diese Con gibt es nicht.');
+    // Wieder aktiv nach dem automatischen Archivieren: bewusst sichtbar lassen (sonst gleich wieder archiviert)
+    const keep = status === 'active' && dueForArchive({ ...c, status: 'active', settings: JSON.stringify({ ...JSON.parse(c.settings || '{}'), keepActive: false }) } as ConRow);
+    // archived_ms: seit wann im Archiv (für das automatische Löschen); beim Verlassen des Archivs wieder leer
+    await env.DB.prepare(`UPDATE cons SET status = ?, archived_ms = CASE WHEN ? = 'archived' THEN COALESCE(archived_ms, ?) ELSE NULL END, rev = rev + 1, settings = ${keep ? "json_set(COALESCE(NULLIF(settings, ''), '{}'), '$.keepActive', json('true'))" : "json_remove(COALESCE(NULLIF(settings, ''), '{}'), '$.keepActive')"} WHERE id = ?`)
+      .bind(status, status, Date.now(), c.id).run();
+    return json({ ok: true, status });
+  },
+
+  /** Con endgültig löschen – mit allen Tischen, Personen, Nachrichten. Zur Bestätigung muss das Kürzel mitkommen. */
+  'POST /api/cons/delete': async (req, env) => {
+    await requireAdmin(req, env);
+    const b = await readBody(req), slug = String(b.slug ?? '');
+    if (String(b.confirm ?? '').trim().toLowerCase() !== slug) throw new ApiError(400, 'Zur Bestätigung bitte das Kürzel „' + slug + '“ eintippen.');
+    const c = await env.DB.prepare('SELECT id FROM cons WHERE slug = ?').bind(slug).first<{ id: string }>();
+    if (!c) throw new ApiError(404, 'Diese Con gibt es nicht.');
+    await env.DB.batch(deleteConStmts(env, c.id));
+    return json({ ok: true });
+  },
+};
+
+/** Vorlage: Anmelde-Einstellungen (ohne Termine, Anmeldung aus) und Zimmerarten mit Zimmern übernehmen – keine Anmeldungen. */
+async function copyRegistrationSetup(env: Env, fromId: string, toId: string, slug: string): Promise<D1PreparedStatement[]> {
+  const out: D1PreparedStatement[] = [];
+  const rs = await env.DB.prepare('SELECT data FROM reg_settings WHERE con_id = ?').bind(fromId).first<{ data: string }>();
+  if (rs) {
+    let d: Record<string, unknown> = {};
+    try { d = JSON.parse(rs.data); } catch { /* leer */ }
+    const copy = { ...d, enabled: false, opensAt: '', closesAt: '', editUntil: '', publicFrom: '', freeCancelUntil: '', access: d.access === 'phase' ? 'invite' : d.access, refPrefix: defaultRegSettings({ slug }).refPrefix, purgedMs: undefined };
+    out.push(env.DB.prepare('INSERT OR REPLACE INTO reg_settings (con_id, data, updated_ms) VALUES (?, ?, ?)').bind(toId, JSON.stringify(copy), Date.now()));
+  }
+  const types = (await env.DB.prepare('SELECT * FROM lodging_types WHERE con_id = ?').bind(fromId).all<Record<string, any>>()).results;
+  const rooms = (await env.DB.prepare('SELECT type_id, label, label_key, sort, beds FROM lodgings WHERE con_id = ?').bind(fromId).all<Record<string, any>>()).results;
+  for (const t of types) {
+    const nid = crypto.randomUUID();
+    out.push(env.DB.prepare('INSERT INTO lodging_types (id, con_id, name, short, beds, max_beds, price_night, price_night_meals, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(nid, toId, t.name, t.short, t.beds, t.max_beds ?? null, t.price_night, t.price_night_meals, t.sort));
+    for (const r of rooms.filter(x => x.type_id === t.id))
+      out.push(env.DB.prepare('INSERT INTO lodgings (id, con_id, type_id, label, label_key, sort, beds) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), toId, nid, r.label, r.label_key, r.sort, r.beds ?? null));
+  }
+  return out;
+}
+
+export async function handleApi(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const c = url.pathname.match(/^\/api\/c\/([a-z0-9-]{3,40})\/(.+)$/);
+  if (c) return handleConApi(req, env, url, c[1], c[2]);
+  const key = req.method + ' ' + url.pathname, h = routes[key] || moduleRoute(key);
+  if (!h) throw new ApiError(404, 'Unbekannte Adresse.');
+  return withModules(req, env, { kind: 'api', path: url.pathname }, () => h(req, env, url));
+}

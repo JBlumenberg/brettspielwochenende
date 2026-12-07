@@ -1,0 +1,245 @@
+import type { Env } from './env';
+import { ApiError, bearer } from './http';
+import { sha256Hex } from './crypto';
+import { datePlus, whenText, zonedMs } from './tz';
+import { themeOf } from './theme';
+import { modulesOf } from './modulkatalog';
+
+export interface ConRow {
+  id: string; slug: string; name: string; subtitle: string; first_day: string; last_day: string;
+  start_time: string; end_time: string; time_zone: string; status: string; settings: string; rev: number;
+  /** seit wann im Archiv (ms), sonst null */
+  archived_ms?: number | null;
+}
+export interface ConSettings {
+  /** Mitspielen/Warteliste nur zwischen Beginn und Ende (Orga immer). Standard an. */
+  signupOnlyDuring: boolean;
+  /** Tische eröffnen erst ab „JJJJ-MM-TT HH:MM“ (leer = sofort). */
+  tablesFrom: string;
+  /** Aussehen: Logo und Favicon (https-Adressen, leer = Standard). */
+  logoUrl: string;
+  faviconUrl: string;
+  /** Farbschema: Vorlage (gruen, blau …) oder #rrggbb. */
+  theme: string;
+  /** Felder beim Tisch eröffnen: Raum, Dauer, Hinweise an/aus; eigenes Feld mit Beschriftung (z. B. „Tisch-Nr.“). */
+  tableFields: TableFields;
+  /** Pinnwand nur für Angemeldete (true), für alle (false), automatisch (fehlt: zu, sobald die Con Anmeldungen hat). */
+  boardClosed?: boolean;
+  /** Essenszeiten je Datum. */
+  essen?: Record<string, Record<string, string>>;
+  /** Admin hat die Con nach dem automatischen Archivieren bewusst wieder aktiv gesetzt: nicht erneut archivieren. */
+  keepActive?: boolean;
+  /** Namen auf der Pinnwand: Vor- + Nachname („Anna Al.“, Standard) oder nur Nicknamen. */
+  nameMode?: 'voll' | 'nick' | 'frei';
+}
+export interface ExtraField { on: boolean; label: string; required: boolean }
+export interface TableFields { room: boolean; duration: boolean; description: boolean; extra: ExtraField; extra2: ExtraField; extra3: ExtraField }
+/** Die drei eigenen Felder (Spalten in game_tables, Schlüssel in tableFields) */
+export const EXTRA_KEYS = ['extra', 'extra2', 'extra3'] as const;
+export type ExtraKey = typeof EXTRA_KEYS[number];
+export function tableFieldsOf(v: unknown): TableFields {
+  const f = (v && typeof v === 'object' ? v : {}) as Record<string, any>;
+  const one = (raw: unknown): ExtraField => {
+    const x = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>, label = typeof x.label === 'string' ? x.label.trim().slice(0, 20) : '';
+    return { on: x.on === true && !!label, label, required: x.required === true };
+  };
+  return { room: f.room !== false, duration: f.duration !== false, description: f.description !== false, extra: one(f.extra), extra2: one(f.extra2), extra3: one(f.extra3) };
+}
+/** Eigene Felder eines Tisches als „Beschriftung Wert“ (nur ausgefüllte; ausgeschaltete Felder zeigen ihren alten Wert weiter). */
+export const extrasText = (F: TableFields, t: Record<string, unknown>) =>
+  EXTRA_KEYS.map(k => t[k] ? (F[k].label ? F[k].label + ' ' : '') + t[k] : '').filter(Boolean).join(' · ');
+export const OVER_AFTER_MS = 3600e3;     // eine Stunde nach Ende: „Die Con ist vorbei“
+export const ARCHIVE_AFTER_MS = 3600e3;  // Partie eine Stunde nach ihrem Ende ins Archiv
+
+export function settingsOf(c: ConRow): ConSettings {
+  let s: Partial<ConSettings> = {};
+  try { s = JSON.parse(c.settings || '{}'); } catch { /* Standard */ }
+  const str = (v: unknown) => typeof v === 'string' ? v : '';
+  return { ...s, signupOnlyDuring: s.signupOnlyDuring !== false, tablesFrom: str(s.tablesFrom), logoUrl: str(s.logoUrl), faviconUrl: str(s.faviconUrl), theme: themeOf(s.theme), tableFields: tableFieldsOf(s.tableFields) };
+}
+/**
+ * Ist die Pinnwand geschlossen (nur Personen mit Konto aus einer bezahlten Anmeldung und von der Orga angelegte)?
+ * Automatisch: zu, sobald die Anmeldung offen ist oder es (nicht gelöschte, nicht stornierte) Anmeldungen gibt.
+ */
+export async function boardClosed(env: Env, c: ConRow): Promise<boolean> {
+  if (!modulesOf(c).konten) return false; // ohne Teilnehmer-Konten kann sich niemand mit Benutzername anmelden
+  const s = settingsOf(c);
+  if (typeof s.boardClosed === 'boolean') return s.boardClosed;
+  const any = await env.DB.prepare("SELECT 1 AS x FROM registrations WHERE con_id = ? AND status IN ('confirmed', 'waitlist', 'pending') LIMIT 1").bind(c.id).first();
+  if (any) return true;
+  const r = await env.DB.prepare('SELECT data FROM reg_settings WHERE con_id = ?').bind(c.id).first<{ data: string }>();
+  try { return !!(r && JSON.parse(r.data).enabled); } catch { return false; }
+}
+/**
+ * Darf diese Anfrage die Pinnwand ansehen? Offene Pinnwand: alle. Geschlossene („nur für Angemeldete“): Orga und Admins
+ * sowie Personen dieser Con mit gültiger Anmeldung (Kopfzeile x-viewer bzw. bei der Live-Verbindung ?v=, je bis zu 5 Schlüssel
+ * der auf dem Gerät gespeicherten Personen).
+ */
+export async function viewerOk(req: Request, env: Env, con: ConRow, url?: URL): Promise<boolean> {
+  if (!(await boardClosed(env, con))) return true;
+  return authViewer(req, env, con, url);
+}
+/** Berechtigt unabhängig vom Zustand der Pinnwand: Orga/Admin oder gültige Anmeldung einer Person dieser Con. */
+export async function authViewer(req: Request, env: Env, con: ConRow, url?: URL): Promise<boolean> {
+  if ((await orgaOf(req, env, con)).orga) return true;
+  // Live-Verbindung: Orga- bzw. Admin-Zugang als ?o= (ein WebSocket kann keine Kopfzeilen schicken)
+  const o = url?.searchParams.get('o');
+  if (o && (await orgaOf(new Request(req.url, { headers: { authorization: 'Bearer ' + o } }), env, con)).orga) return true;
+  const raw = req.headers.get('x-viewer') || req.headers.get('x-person') || url?.searchParams.get('v') || '';
+  for (const t of raw.split(',').map(s => s.trim()).filter(s => s.length >= 20).slice(0, 5)) {
+    if (await env.DB.prepare('SELECT 1 AS x FROM person_sessions WHERE token_hash = ? AND con_id = ?').bind(await sha256Hex(t), con.id).first()) return true;
+  }
+  return false;
+}
+/** Zugang beendet: Live-Verbindungen dieser Cons neu prüfen lassen (Geräte verbinden sich neu). Nur bei geschlossener Pinnwand –
+ *  bei offener darf ohnehin jeder mitlesen. Fehler hier halten nichts auf. */
+export async function reauthLive(env: Env, conIds: string[]) {
+  for (const id of [...new Set(conIds)]) {
+    try {
+      const c = await env.DB.prepare('SELECT * FROM cons WHERE id = ?').bind(id).first<ConRow>();
+      if (!c || !(await boardClosed(env, c))) continue;
+      await (env.HUB.get(env.HUB.idFromName(id)) as unknown as { reauth(): Promise<number> }).reauth();
+    } catch (e) { console.error('reauth', e); }
+  }
+}
+export const CLOSED_VIEW_MSG = 'Diese Pinnwand sehen nur angemeldete Teilnehmende. Bitte einloggen.';
+export const CLOSED_MSG = 'Diese Pinnwand ist nur für angemeldete Teilnehmende: Melde dich mit Benutzername und Passwort an – die Zugangsdaten kommen per Mail, sobald deine Anmeldung bezahlt ist. Ohne Anmeldung (z. B. Helfer): bitte die Orga fragen.';
+export function range(c: ConRow) {
+  const s = settingsOf(c), tz = c.time_zone, days: { date: string; wd: number }[] = [];
+  for (let d = c.first_day; d <= c.last_day; d = datePlus(d, 1)) days.push({ date: d, wd: new Date(d + 'T12:00:00Z').getUTCDay() });
+  const endMs = zonedMs(c.last_day, c.end_time, tz);
+  return {
+    tz, days, settings: s,
+    fromMs: zonedMs(c.first_day, '00:00', tz), toMs: zonedMs(c.last_day, '24:00', tz),
+    startMs: zonedMs(c.first_day, c.start_time, tz), endMs, overMs: endMs + OVER_AFTER_MS,
+    tablesFromMs: s.tablesFrom ? zonedMs(s.tablesFrom.slice(0, 10), s.tablesFrom.slice(11), tz) : 0,
+  };
+}
+export type Range = ReturnType<typeof range>;
+export const when = (ms: number, r: Range) => whenText(ms, r.tz);
+
+export async function loadCon(env: Env, slug: string): Promise<ConRow> {
+  const c = await env.DB.prepare('SELECT * FROM cons WHERE slug = ?').bind(String(slug).toLowerCase()).first<ConRow>();
+  if (!c) throw new ApiError(404, 'Diese Con gibt es nicht.');
+  if (dueForArchive(c)) { await archiveStmt(env, c.id).run(); return { ...c, status: 'archived' }; }
+  return c;
+}
+
+/* ---------- Vergangen → archiviert ---------- */
+/** Eine Woche nach dem Ende wird eine Con archiviert: Dann sieht sie nur noch der Admin. */
+export const ARCHIVE_CON_AFTER_MS = 7 * 864e5;
+/** Wann eine aktive Con archiviert wird (null: nie automatisch – Entwurf, schon archiviert oder bewusst wieder aktiv). */
+export function archiveAtMs(c: ConRow): number | null {
+  if (c.status !== 'active' || settingsOf(c).keepActive) return null;
+  return range(c).endMs + ARCHIVE_CON_AFTER_MS;
+}
+export const dueForArchive = (c: ConRow, now = Date.now()) => { const at = archiveAtMs(c); return at !== null && now >= at; };
+const archiveStmt = (env: Env, id: string) => env.DB.prepare("UPDATE cons SET status = 'archived', archived_ms = ?, rev = rev + 1 WHERE id = ? AND status = 'active'").bind(Date.now(), id);
+/** Alle fälligen Cons archivieren (Zeitplan und Startseite). */
+export async function autoArchive(env: Env): Promise<number> {
+  const { results } = await env.DB.prepare("SELECT * FROM cons WHERE status = 'active' AND last_day < ?").bind(new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10)).all<ConRow>();
+  const due = results.filter(c => dueForArchive(c));
+  if (due.length) await env.DB.batch(due.map(c => archiveStmt(env, c.id)));
+  return due.length;
+}
+export const ARCHIVED_MSG = 'Diese Con ist vorbei. Ihre Daten sind nicht mehr einsehbar.';
+
+/* ---------- Archivierte Cons automatisch löschen (auf Wunsch eines Admins) ---------- */
+/** Nach wie vielen Monaten im Archiv eine Con gelöscht wird (0 = nie, Standard). */
+export async function archiveDeleteMonths(env: Env): Promise<number> {
+  const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'archive_delete_months'").first<{ value: string }>();
+  const n = Number(r?.value || 0);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+/** Löschtermin einer archivierten Con (null: wird nicht automatisch gelöscht). */
+export function deleteAtMs(c: Pick<ConRow, 'status'> & { archived_ms?: number | null }, months: number): number | null {
+  if (!months || c.status !== 'archived' || !c.archived_ms) return null;
+  const d = new Date(c.archived_ms); d.setUTCMonth(d.getUTCMonth() + months);
+  return d.getTime();
+}
+/** Con endgültig löschen – mit allen Anmeldungen, Tischen, Personen, Nachrichten (Konten der Teilnehmenden bleiben).
+ *  Wer zu künftigen Cons eingeladen werden möchte, bleibt vorher mit Name und E-Mail in der Einladungsliste (invite_contacts). */
+export function deleteConStmts(env: Env, id: string): D1PreparedStatement[] {
+  return [
+    env.DB.prepare(`INSERT INTO invite_contacts (email, first_name, last_name, nickname, source_con, consent_ms, updated_ms)
+        SELECT r.email, COALESCE(p.first_name, ''), COALESCE(p.last_name, ''), COALESCE(p.nickname, ''), c.name, MAX(r.consent_ms), ?2
+        FROM registrations r JOIN cons c ON c.id = r.con_id LEFT JOIN registrants p ON p.registration_id = r.id AND p.sort = 0
+        WHERE r.con_id = ?1 AND r.invite_ok = 1 AND r.status IN ('confirmed', 'waitlist', 'pending', 'purged') AND r.email NOT IN (SELECT email FROM invite_optout)
+        GROUP BY r.email
+        ON CONFLICT (email) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, nickname = excluded.nickname,
+          source_con = excluded.source_con, consent_ms = excluded.consent_ms, updated_ms = excluded.updated_ms WHERE excluded.consent_ms >= invite_contacts.consent_ms`).bind(id, Date.now()),
+    env.DB.prepare('DELETE FROM mailing_recipients WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM mailings WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM registrants WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM registrations WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM lodgings WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM lodging_types WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM reg_settings WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM activity WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM seen WHERE con_id = ?').bind(id),
+    env.DB.prepare("DELETE FROM sessions WHERE kind = 'orga' AND con_id = ?").bind(id),
+    env.DB.prepare('DELETE FROM lockouts WHERE key LIKE ? OR key LIKE ? OR key LIKE ?').bind('pin:' + id + ':%', 'pinday:' + id + ':%', 'orga:' + id + ':%'),
+    // Reihenfolge wegen Verweisen: erst Nachrichten/Plätze/Tische, dann Personen, zuletzt die Con
+    env.DB.prepare('DELETE FROM direct_messages WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM market_items WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM game_interest WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM brought_games WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM game_tables WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM people WHERE con_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM cons WHERE id = ?').bind(id),
+  ];
+}
+/** Zeitplan: archivierte Cons löschen, deren Löschtermin vorbei ist (nur wenn ein Admin das eingeschaltet hat). */
+export async function autoDeleteArchived(env: Env, now = Date.now()): Promise<string[]> {
+  const months = await archiveDeleteMonths(env);
+  if (!months) return [];
+  const { results } = await env.DB.prepare("SELECT id, slug, status, archived_ms FROM cons WHERE status = 'archived' AND archived_ms IS NOT NULL").all<{ id: string; slug: string; status: string; archived_ms: number }>();
+  const due = results.filter(c => { const at = deleteAtMs(c, months); return at !== null && now >= at; });
+  for (const c of due) await env.DB.batch(deleteConStmts(env, c.id));
+  return due.map(c => c.slug);
+}
+
+/** Orga-Recht für diese Con: Admin der Instanz oder Orga-Zugang der Con. */
+export async function orgaOf(req: Request, env: Env, con: ConRow): Promise<{ admin: boolean; orga: boolean }> {
+  const t = bearer(req);
+  if (!t) return { admin: false, orga: false };
+  // Admin-Sitzung zählt nur, solange der Admin noch existiert und ein Passwort hat (entfernte Admins: sofort raus)
+  const r = await env.DB.prepare(`SELECT s.kind, s.con_id, (a.id IS NOT NULL) AS ok FROM sessions s
+      LEFT JOIN admins a ON s.kind = 'admin' AND a.id = COALESCE(s.admin_id, 1) AND a.pw_hash != ''
+      WHERE s.token_hash = ? AND s.expires_ms > ?`)
+    .bind(await sha256Hex(t), Date.now()).first<{ kind: string; con_id: string | null; ok: number }>();
+  const admin = r?.kind === 'admin' && !!r.ok;
+  return { admin, orga: admin || (r?.kind === 'orga' && r.con_id === con.id) };
+}
+export async function requireOrga(req: Request, env: Env, con: ConRow) {
+  const o = await orgaOf(req, env, con);
+  if (!o.orga) throw new ApiError(401, 'Nur für die Orga dieser Con.');
+  return o;
+}
+/** Zusage, Warteliste, Nachrücken, Ghosten: nur Admins (nicht über einen Orga-Link). */
+export const DECIDE_ADMIN_MSG = 'Zusage und Warteliste vergeben nur Admins.';
+export async function requireDecider(req: Request, env: Env, con: ConRow) {
+  const o = await requireOrga(req, env, con);
+  if (!o.admin) throw new ApiError(403, DECIDE_ADMIN_MSG);
+  return o;
+}
+
+export interface PersonRow { id: string; con_id: string; name: string; name_key: string; nickname: string; pin_hash: string | null; pin_salt: string | null; email: string | null; account_id?: string | null; first_name?: string; last_name?: string; }
+/** Handelnde Person (Kopfzeile x-person). */
+export async function personOf(req: Request, env: Env, con: ConRow, required = true): Promise<(PersonRow & { tokenHash: string }) | null> {
+  const t = (req.headers.get('x-person') || '').trim();
+  if (!t) { if (required) throw new ApiError(401, 'Bitte zuerst mit Name und PIN anmelden.'); return null; }
+  const h = await sha256Hex(t);
+  const p = await env.DB.prepare(
+    `SELECT p.* FROM person_sessions s JOIN people p ON p.id = s.person_id WHERE s.token_hash = ? AND s.con_id = ?`).bind(h, con.id).first<PersonRow>();
+  if (!p) { if (required) throw new ApiError(401, 'Deine Anmeldung gilt nicht mehr. Bitte mit Name und PIN neu anmelden.', { relogin: true }); return null; }
+  return { ...p, tokenHash: h };
+}
+
+export const bump = (env: Env, conId: string) => env.DB.prepare('UPDATE cons SET rev = rev + 1 WHERE id = ?').bind(conId);
+export const logStmt = (env: Env, a: { con: string; table?: string | null; action: string; person?: string; actor?: string; details?: string; game?: string }) =>
+  env.DB.prepare('INSERT INTO activity (con_id, table_id, action, person, actor, details, game, at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(a.con, a.table ?? null, a.action, a.person ?? '', a.actor ?? '', a.details ?? '', a.game ?? '', Date.now());
+
+/** Darstellung „Name (Nick)“. */
+export const display = (name: string, nick: string) => nick ? name + ' (' + nick + ')' : name;

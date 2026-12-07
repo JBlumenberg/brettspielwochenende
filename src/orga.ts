@@ -1,0 +1,157 @@
+import { validTheme } from './theme';
+import { noteChanges } from './module/protokoll/protokoll';
+import type { Env } from './env';
+import { nameModeOf } from './names';
+import { ApiError, json, readBody } from './http';
+import { randomToken, sha256Hex } from './crypto';
+import { checkLock, clearFails, clientIp, recordFail } from './lock';
+import { type ConRow, EXTRA_KEYS, bump, logStmt, orgaOf, requireOrga, settingsOf, tableFieldsOf, boardClosed } from './con';
+import { conInput } from './validate';
+import { line, nameKey } from './rules';
+import { zonedMs } from './tz';
+import { publicCon } from './module/pinnwand/board';
+import { openSecret, sealSecret } from './mailsend';
+
+const fail = (status: number, msg: string): never => { throw new ApiError(status, msg); };
+const SESSION_MS = 30 * 864e5;
+
+/** Bezeichnungen der Con-Einstellungen fürs Protokoll. */
+const CON_LABELS: Record<string, string> = {
+  name: 'Name', subtitle: 'Untertitel', firstDay: 'Erster Tag', lastDay: 'Letzter Tag', startTime: 'Beginn', endTime: 'Ende', status: 'Status',
+  signupOnlyDuring: 'Mitspielen nur während der Con', tablesFrom: 'Tische eröffnen ab', logoUrl: 'Logo', faviconUrl: 'Favicon', theme: 'Farbschema',
+  boardClosed: 'Pinnwand nur für Angemeldete', nameMode: 'Namen auf der Pinnwand', selfCater: 'Selbstversorger-Con',
+};
+
+/* ---------- Orga-Zugänge (Link mit Schlüssel) ---------- */
+/** Orga-Link einlösen: Schlüssel → Orga-Sitzung für diese Con. */
+export async function orgaLogin(req: Request, env: Env, con: ConRow) {
+  const lk = 'orga:' + con.id + ':' + clientIp(req);
+  await checkLock(env, lk);
+  const key = String((await readBody(req)).key ?? '');
+  const hit = key.length >= 24 && await env.DB.prepare('SELECT label FROM orga_keys WHERE key_hash = ? AND con_id = ?').bind(await sha256Hex(key), con.id).first<{ label: string }>();
+  if (!hit) { await recordFail(env, lk); fail(403, 'Dieser Orga-Link gilt nicht (mehr).'); }
+  await clearFails(env, lk);
+  const token = randomToken(), now = Date.now();
+  await env.DB.prepare("INSERT INTO sessions (token_hash, kind, con_id, expires_ms, created_ms, label) VALUES (?, 'orga', ?, ?, ?, ?)").bind(await sha256Hex(token), con.id, now + SESSION_MS, now, (hit as { label: string }).label || '').run();
+  return json({ token, expiresMs: now + SESSION_MS });
+}
+async function requireAdmin(req: Request, env: Env, con: ConRow) {
+  if (!(await orgaOf(req, env, con)).admin) fail(401, 'Nur für den Admin.');
+}
+export async function listOrgaKeys(req: Request, env: Env, con: ConRow) {
+  await requireAdmin(req, env, con);
+  const { results } = await env.DB.prepare('SELECT key_hash, label, created_ms, key_enc FROM orga_keys WHERE con_id = ? ORDER BY created_ms').bind(con.id).all<{ key_hash: string; label: string; created_ms: number; key_enc: string | null }>();
+  return json({ keys: results.map(k => ({ id: k.key_hash.slice(0, 16), label: k.label, createdMs: k.created_ms, viewable: !!k.key_enc })) });
+}
+/** Admin: einen vergebenen Orga-Link wieder anzeigen (nur Links, die seit dem Update verschlüsselt mitgespeichert sind). */
+export async function showOrgaKey(req: Request, env: Env, con: ConRow) {
+  await requireAdmin(req, env, con);
+  const id = String((await readBody(req)).id ?? '');
+  if (!/^[0-9a-f]{16}$/.test(id)) fail(400, 'Ungültiger Zugang.');
+  const k = await env.DB.prepare('SELECT key_enc FROM orga_keys WHERE con_id = ? AND substr(key_hash, 1, 16) = ?').bind(con.id, id).first<{ key_enc: string | null }>();
+  if (!k) fail(404, 'Diesen Zugang gibt es nicht mehr.');
+  if (!k!.key_enc) fail(409, 'Dieser Orga-Link wurde vor dem Update angelegt und lässt sich nicht mehr anzeigen. Bei Bedarf einen neuen erstellen und diesen sperren.');
+  try { return json({ key: await openSecret(env.SETUP_CODE, k!.key_enc!, 'orga-link') }); }
+  catch { return fail(409, 'Der Link lässt sich nicht mehr lesen (wurde der Einrichtungscode geändert?). Bitte einen neuen Orga-Link erstellen.'); }
+}
+/** Neuer Orga-Link; der Schlüssel wird nur jetzt einmal angezeigt. */
+export async function createOrgaKey(req: Request, env: Env, con: ConRow) {
+  await requireAdmin(req, env, con);
+  const label = line((await readBody(req)).label, 40, 'eine Bezeichnung', false);
+  const key = randomToken(24);
+  // zusätzlich verschlüsselt, damit der Admin den Link später wieder anzeigen kann (ohne Einrichtungscode: nur Prüfwert)
+  const enc = await sealSecret(env.SETUP_CODE, key, 'orga-link').catch(() => null);
+  await env.DB.prepare('INSERT INTO orga_keys (key_hash, con_id, label, created_ms, key_enc) VALUES (?, ?, ?, ?, ?)').bind(await sha256Hex(key), con.id, label, Date.now(), enc).run();
+  return json({ key }, 201);
+}
+/** Orga-Link sperren; laufende Orga-Sitzungen dieser Con enden mit. */
+export async function deleteOrgaKey(req: Request, env: Env, con: ConRow) {
+  await requireAdmin(req, env, con);
+  const id = String((await readBody(req)).id ?? '');
+  if (!/^[0-9a-f]{16}$/.test(id)) fail(400, 'Ungültiger Zugang.');
+  const r = await env.DB.prepare('DELETE FROM orga_keys WHERE con_id = ? AND substr(key_hash, 1, 16) = ?').bind(con.id, id).run();
+  if (!r.meta.changes) fail(404, 'Diesen Zugang gibt es nicht mehr.');
+  await env.DB.prepare("DELETE FROM sessions WHERE kind = 'orga' AND con_id = ?").bind(con.id).run();
+  return json({ ok: true });
+}
+
+/* ---------- Räume ---------- */
+export async function saveRooms(req: Request, env: Env, con: ConRow) {
+  await requireOrga(req, env, con);
+  const b = await readBody(req);
+  const list = Array.isArray(b.rooms) ? b.rooms : fail(400, 'Ungültige Raumliste.');
+  if (list.length > 40) fail(400, 'Höchstens 40 Räume.');
+  const rooms = list.map((r: Record<string, unknown>, i: number) => ({ name: line(r?.name, 60, 'einen Raumnamen'), hint: line(r?.hint, 60, 'einen Hinweis', false), from: r?.from ? String(r.from) : '', sort: i }));
+  const keys = rooms.map(r => nameKey(r.name));
+  if (new Set(keys).size !== keys.length) fail(400, 'Jeder Raum darf nur einmal vorkommen.');
+  // Umbenennen: Tische ziehen mit. Entfernte Räume dürfen keine kommenden Tische mehr haben.
+  const { results: old } = await env.DB.prepare('SELECT name, name_key FROM rooms WHERE con_id = ?').bind(con.id).all<{ name: string; name_key: string }>();
+  // Raum löschen mit Umzug: Tische des alten Raums ziehen vorher in einen Raum der neuen Liste.
+  const mv = b.moveTo as { from?: string; to?: string } | undefined;
+  if (mv?.from) {
+    const to = rooms.find(r => nameKey(r.name) === nameKey(String(mv.to ?? '')));
+    const from = old.find(o => o.name_key === nameKey(String(mv.from)));
+    if (!to || !from) fail(400, 'Bitte wähle, wohin die Tische umziehen.');
+    await env.DB.prepare("UPDATE game_tables SET room = ? WHERE con_id = ? AND room = ? AND status != 'deleted'").bind(to!.name, con.id, from!.name).run();
+  }
+  const renamed = rooms.filter(r => r.from && nameKey(r.from) !== nameKey(r.name) && old.some(o => o.name_key === nameKey(r.from)));
+  const kept = new Set([...keys, ...renamed.map(r => nameKey(r.from))]);
+  for (const o of old.filter(o => !kept.has(o.name_key))) {
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM game_tables WHERE con_id = ? AND room = ? AND status != 'deleted' AND start_ms + duration_min * 60000 > ?").bind(con.id, o.name, Date.now()).first<{ n: number }>();
+    if (n?.n) fail(409, 'Im Raum „' + o.name + '“ sind noch ' + n.n + (n.n === 1 ? ' Tisch' : ' Tische') + ' geplant. Bitte erst verlegen.');
+  }
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM rooms WHERE con_id = ?').bind(con.id),
+    ...rooms.map(r => env.DB.prepare('INSERT INTO rooms (id, con_id, name, name_key, hint, sort) VALUES (?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), con.id, r.name, nameKey(r.name), r.hint, r.sort)),
+    ...renamed.map(r => env.DB.prepare('UPDATE game_tables SET room = ? WHERE con_id = ? AND room = ?').bind(r.name, con.id, old.find(o => o.name_key === nameKey(r.from))!.name)),
+    bump(env, con.id),
+  ]);
+  return json({ ok: true, renamed: renamed.length });
+}
+
+/* ---------- Con-Einstellungen ---------- */
+/** Orga: Name, Zeitraum, „Mitspielen nur während der Con“, „Tische ab“. Kommende Tische müssen im Zeitraum bleiben. */
+export async function saveSettings(req: Request, env: Env, con: ConRow) {
+  await requireOrga(req, env, con);
+  const b = await readBody(req);
+  const c = conInput({ ...b, slug: con.slug });
+  let tablesFrom = String(b.tablesFrom ?? '').trim();
+  if (tablesFrom) {
+    const m = tablesFrom.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})$/);
+    if (!m) fail(400, 'Bitte Datum und Uhrzeit für „Tische eröffnen ab“ wählen.');
+    tablesFrom = m![1] + ' ' + m![2];
+    if (zonedMs(m![1], m![2], con.time_zone) >= zonedMs(c.lastDay, c.endTime, con.time_zone)) fail(400, '„Tische eröffnen ab“ muss vor dem Con-Ende liegen.');
+  }
+  const fromMs = zonedMs(c.firstDay, '00:00', con.time_zone), toMs = zonedMs(c.lastDay, '24:00', con.time_zone);
+  const out = await env.DB.prepare(
+    `SELECT game FROM game_tables WHERE con_id = ? AND status != 'deleted' AND start_ms + duration_min * 60000 > ? AND (start_ms < ? OR start_ms > ? OR day < ? OR day > ?)`)
+    .bind(con.id, Date.now(), fromMs, toMs, c.firstDay, c.lastDay).all<{ game: string }>();
+  if (out.results.length) fail(409, (out.results.length === 1 ? '1 Tisch („' : out.results.length + ' Tische (z. B. „') + out.results[0].game + '“) läge' + (out.results.length === 1 ? '' : 'n') + ' außerhalb des neuen Zeitraums. Bitte erst verschieben oder löschen.');
+  const url = (v: unknown, label: string) => { const u = String(v ?? '').trim(); if (u && (!/^https:\/\/[^\s"'<>]+$/i.test(u) || u.length > 500)) fail(400, label + ': bitte eine vollständige Adresse mit https:// eingeben (oder leer lassen).'); return u; };
+  const settings = { ...settingsOf(con), signupOnlyDuring: b.signupOnlyDuring !== false, tablesFrom,
+    logoUrl: b.logoUrl === undefined ? settingsOf(con).logoUrl : url(b.logoUrl, 'Logo'), faviconUrl: b.faviconUrl === undefined ? settingsOf(con).faviconUrl : url(b.faviconUrl, 'Favicon'),
+    tableFields: b.tableFields === undefined ? settingsOf(con).tableFields : (() => {
+      const t = tableFieldsOf(b.tableFields);
+      EXTRA_KEYS.forEach((k, i) => {
+        const raw = (b.tableFields as any)?.[k], n = i + 1;
+        if (raw?.on === true && !String(raw.label ?? '').trim()) fail(400, 'Bitte das eigene Feld ' + n + ' beschriften (z. B. „Tisch-Nr.“) oder ausschalten.');
+        if (String(raw?.label ?? '').trim().length > 20) fail(400, 'Die Beschriftung des eigenen Felds ' + n + ' darf höchstens 20 Zeichen haben.');
+      });
+      return t; })(),
+    theme: b.theme === undefined ? settingsOf(con).theme : (validTheme(b.theme) ?? fail(400, 'Bitte ein Farbschema aus der Liste oder eine Farbe wie #1e6b3c wählen.')) } as Record<string, unknown>;
+  // Pinnwand nur für Angemeldete: true/false fest, null = automatisch
+  if (b.boardClosed !== undefined) { if (b.boardClosed === null) delete settings.boardClosed; else settings.boardClosed = b.boardClosed === true; }
+  if (b.nameMode !== undefined) { if (b.nameMode === 'nick') settings.nameMode = 'nick'; else delete settings.nameMode; } // nur für neue Einträge
+  const status = ['draft', 'active', 'archived'].includes(String(b.status)) ? String(b.status) : con.status;
+  await env.DB.batch([
+    env.DB.prepare('UPDATE cons SET name = ?, subtitle = ?, first_day = ?, last_day = ?, start_time = ?, end_time = ?, settings = ?, status = ? WHERE id = ?')
+      .bind(c.name, c.subtitle, c.firstDay, c.lastDay, c.startTime, c.endTime, JSON.stringify(settings), status, con.id),
+    logStmt(env, { con: con.id, action: 'con-einstellungen', actor: 'Orga', details: c.firstDay + '–' + c.lastDay + ' ' + c.startTime + '–' + c.endTime }),
+    bump(env, con.id),
+  ]);
+  // fürs Protokoll: was sich geändert hat
+  noteChanges(env, { name: con.name, subtitle: con.subtitle, firstDay: con.first_day, lastDay: con.last_day, startTime: con.start_time, endTime: con.end_time, status: con.status, ...settingsOf(con) },
+    { name: c.name, subtitle: c.subtitle, firstDay: c.firstDay, lastDay: c.lastDay, startTime: c.startTime, endTime: c.endTime, status, ...settings }, CON_LABELS);
+  const fresh = await env.DB.prepare('SELECT * FROM cons WHERE id = ?').bind(con.id).first<ConRow>();
+  return json({ ok: true, con: { ...publicCon(fresh!), boardClosed: await boardClosed(env, fresh!), boardClosedSetting: settingsOf(fresh!).boardClosed ?? null, nameMode: nameModeOf(fresh!) } });
+}

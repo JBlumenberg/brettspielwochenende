@@ -1,0 +1,148 @@
+import type { Env } from './env';
+import { ApiError, json, readBody } from './http';
+import { type ConRow, bump, orgaOf, range, settingsOf } from './con';
+import { loadRegSettings } from './module/anmeldung/registration';
+import { qrSvg } from './qr';
+
+/**
+ * Datenschutz nach der Con (nur Admin; vor dem Ende auch möglich, z. B. für Test- oder importierte Daten – die Oberfläche warnt dann):
+ *  - Anmeldedaten löschen: Wer Einladungen zu künftigen Cons zugestimmt hat, behält nur Vor-/Nachname und E-Mail
+ *    (für die Einladung); alles andere – Begleitpersonen, Tage, Zimmer, Essen, Allergien, Bemerkungen, Zahlung – wird gelöscht.
+ *    Rundmails dieser Con und offene Einladungen zu dieser Con werden ebenfalls gelöscht.
+ *  - Pinnwand-Daten löschen: Personen, PINs, Tische, Plätze, Chats, Nachrichten, Flohmarkt, Spiele, Essensantworten, Push-Abos.
+ *    Einstellungen, Räume, Mitteilungen und Essensplan bleiben; die Con bleibt als leere Hülle bestehen.
+ *  - Sensible Daten löschen (für direkt nach der Con): Gesundheitsdaten nach Art. 9 DSGVO (Allergien und Unverträglichkeiten,
+ *    Ernährungsform, Rauchen, Hinweise aus Essensabfragen), freie Bemerkungen der Teilnehmenden (können Gesundheitsangaben
+ *    enthalten) und weitere persönliche Angaben (Geschlecht, „unter 18“ mit Aufsichtsperson, Zimmerwunsch). Anmeldungen,
+ *    Zahlungen, Zimmer und Pinnwand bleiben.
+ *  - Private Nachrichten löschen: Tisch-Chats, Direktnachrichten, Flohmarkt-Nachrichten und Push-Abos. Tische, Personen,
+ *    Flohmarkt-Angebote und Statistik bleiben.
+ */
+/** Anmeldungs-Angaben, die „Sensible Daten löschen“ leert (Spalten von registrants). */
+const SENSITIVE = "allergies != '' OR diet != 'normal' OR smoker != '' OR gender != '' OR minor != 0 OR guardian != '' OR roommate_wish != ''";
+const POLLS = 'poll_id IN (SELECT id FROM meal_polls WHERE con_id = ?)';
+const markDone = (env: Env, con: ConRow, key: string) =>
+  env.DB.prepare(`UPDATE cons SET settings = json_set(COALESCE(NULLIF(settings, ''), '{}'), '$.${key}', ?) WHERE id = ?`).bind(Date.now(), con.id);
+const fail = (status: number, msg: string): never => { throw new ApiError(status, msg); };
+async function requireAdmin(req: Request, env: Env, con: ConRow) {
+  if (!(await orgaOf(req, env, con)).admin) fail(403, 'Daten löschen kann nur der Admin.');
+}
+const ended = (con: ConRow) => Date.now() >= range(con).endMs;
+
+/** Orga: QR-Code als SVG für die Druckansichten (Aushang, Orga-Hinweise). Per POST, damit Orga-Links nicht in Adressen landen. */
+export async function qrCode(req: Request, env: Env, con: ConRow) {
+  if (!(await orgaOf(req, env, con)).orga) fail(401, 'Nur für die Orga.');
+  const text = String((await readBody(req)).text ?? '');
+  if (!/^https:\/\/\S{1,200}$/.test(text) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/\S{1,180}$/.test(text)) fail(400, 'Nur Adressen (https://…) bis 200 Zeichen.');
+  return json({ svg: qrSvg(text, 'QR-Code') });
+}
+
+export async function purgeOverview(req: Request, env: Env, old: ConRow) {
+  await requireAdmin(req, env, old);
+  const con = (await env.DB.prepare('SELECT * FROM cons WHERE id = ?').bind(old.id).first<ConRow>()) || old; // frisch (nach dem Löschen)
+  const s = await loadRegSettings(env, con) as unknown as { purgedMs?: number };
+  const n = async (sql: string) => (await env.DB.prepare(sql).bind(con.id).first<{ n: number }>())?.n || 0;
+  const cs = settingsOf(con) as unknown as { boardPurgedMs?: number; sensitivePurgedMs?: number; messagesPurgedMs?: number };
+  return json({
+    ended: ended(con), endMs: range(con).endMs,
+    regs: {
+      purgedMs: s.purgedMs || 0,
+      total: await n('SELECT COUNT(*) AS n FROM registrations WHERE con_id = ?'),
+      open: await n("SELECT COUNT(*) AS n FROM registrations WHERE con_id = ? AND status != 'purged'"),
+      keep: await n("SELECT COUNT(*) AS n FROM registrations WHERE con_id = ? AND invite_ok = 1 AND status IN ('confirmed', 'waitlist', 'pending', 'purged')"),
+    },
+    sensitive: {
+      purgedMs: cs.sensitivePurgedMs || 0,
+      persons: await n(`SELECT COUNT(*) AS n FROM registrants WHERE con_id = ? AND (${SENSITIVE})`),
+      notes: await n("SELECT COUNT(*) AS n FROM registrations WHERE con_id = ? AND note != ''"),
+      polls: await n(`SELECT COUNT(*) AS n FROM meal_entries WHERE ${POLLS} AND (note != '' OR diet != 'normal')`),
+    },
+    messages: {
+      purgedMs: cs.messagesPurgedMs || 0,
+      chat: await n('SELECT COUNT(*) AS n FROM table_messages WHERE table_id IN (SELECT id FROM game_tables WHERE con_id = ?)'),
+      direct: await n('SELECT COUNT(*) AS n FROM direct_messages WHERE con_id = ?'),
+      market: await n('SELECT COUNT(*) AS n FROM market_messages WHERE item_id IN (SELECT id FROM market_items WHERE con_id = ?)'),
+      push: await n('SELECT COUNT(*) AS n FROM push_subs WHERE con_id = ?'),
+    },
+    board: {
+      purgedMs: cs.boardPurgedMs || 0,
+      people: await n('SELECT COUNT(*) AS n FROM people WHERE con_id = ?'),
+      tables: await n("SELECT COUNT(*) AS n FROM game_tables WHERE con_id = ? AND status != 'deleted'"),
+    },
+  });
+}
+
+async function check(req: Request, env: Env, con: ConRow) {
+  await requireAdmin(req, env, con);
+  if (String((await readBody(req)).confirm ?? '').trim().toUpperCase() !== 'LÖSCHEN') fail(400, 'Zur Bestätigung bitte LÖSCHEN eintippen.');
+}
+
+export async function purgeRegistrations(req: Request, env: Env, con: ConRow) {
+  await check(req, env, con);
+  const keep = "invite_ok = 1 AND status IN ('confirmed', 'waitlist', 'pending', 'purged')";
+  const s = await loadRegSettings(env, con);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM mailing_recipients WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM mailings WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM invites WHERE con_id = ?').bind(con.id),
+    // ohne Einwilligung: ganz weg
+    env.DB.prepare(`DELETE FROM registrants WHERE registration_id IN (SELECT id FROM registrations WHERE con_id = ? AND NOT (${keep}))`).bind(con.id),
+    env.DB.prepare(`DELETE FROM registrations WHERE con_id = ? AND NOT (${keep})`).bind(con.id),
+    // mit Einwilligung: nur Name und E-Mail der anmeldenden Person bleiben
+    env.DB.prepare("DELETE FROM cook_entries WHERE con_id = ? AND who LIKE 'r:%'").bind(con.id), // Koch-/Bestellangaben aus der Anmeldung
+    env.DB.prepare('DELETE FROM registrants WHERE con_id = ? AND sort > 0').bind(con.id),
+    env.DB.prepare(`UPDATE registrants SET nickname = '', email = NULL, days = '[]', lodging_type_id = NULL, lodging_id = NULL, meals = 0, diet = 'normal',
+      allergies = '', roommate_wish = '', person_id = NULL, account_id = NULL, checked_in_ms = NULL, minor = 0, guardian = '', gender = '', smoker = '', meal_answers = '{}' WHERE con_id = ?`).bind(con.id),
+    env.DB.prepare(`UPDATE registrations SET token_hash = 'geloescht:' || id, note = '', orga_note = '', amount = 0, amount_override = NULL, paid_ms = NULL, paid_amount = NULL,
+      access_sent_ms = 2, status = 'purged' WHERE con_id = ?`).bind(con.id), // nur noch Quelle für Einladungen: zählt nirgends als angemeldet
+    env.DB.prepare('UPDATE reg_settings SET data = ?, updated_ms = ? WHERE con_id = ?').bind(JSON.stringify({ ...s, enabled: false, purgedMs: Date.now() }), Date.now(), con.id),
+  ]);
+  return purgeOverview(req, env, con);
+}
+
+export async function purgeBoard(req: Request, env: Env, con: ConRow) {
+  await check(req, env, con);
+  const settings = { ...settingsOf(con), boardPurgedMs: Date.now() };
+  // Reihenfolge wegen Verweisen: erst Nachrichten/Tische, dann Personen (Rest hängt per CASCADE an Personen und Tischen)
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM cook_entries WHERE con_id = ?').bind(con.id), // wer kocht/bestellt, Kochteams
+    env.DB.prepare('DELETE FROM direct_messages WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM market_items WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM game_interest WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM brought_games WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM game_tables WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM activity WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM seen WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM people WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM lockouts WHERE key LIKE ? OR key LIKE ?').bind('pin:' + con.id + ':%', 'pinday:' + con.id + ':%'),
+    env.DB.prepare('UPDATE cons SET settings = ? WHERE id = ?').bind(JSON.stringify(settings), con.id),
+    bump(env, con.id),
+  ]);
+  return purgeOverview(req, env, con);
+}
+
+export async function purgeSensitive(req: Request, env: Env, con: ConRow) {
+  await check(req, env, con);
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE registrants SET allergies = '', diet = 'normal', smoker = '', gender = '', minor = 0, guardian = '', roommate_wish = '' WHERE con_id = ? AND (${SENSITIVE})`).bind(con.id),
+    env.DB.prepare("UPDATE registrations SET note = '' WHERE con_id = ? AND note != ''").bind(con.id),
+    env.DB.prepare(`UPDATE meal_entries SET note = '', diet = 'normal' WHERE ${POLLS} AND (note != '' OR diet != 'normal')`).bind(con.id),
+    markDone(env, con, 'sensitivePurgedMs'),
+    bump(env, con.id),
+  ]);
+  return purgeOverview(req, env, con);
+}
+
+export async function purgeMessages(req: Request, env: Env, con: ConRow) {
+  await check(req, env, con);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM table_messages WHERE table_id IN (SELECT id FROM game_tables WHERE con_id = ?)').bind(con.id),
+    env.DB.prepare('DELETE FROM table_reads WHERE table_id IN (SELECT id FROM game_tables WHERE con_id = ?)').bind(con.id),
+    env.DB.prepare('DELETE FROM direct_messages WHERE con_id = ?').bind(con.id),
+    env.DB.prepare('DELETE FROM market_messages WHERE item_id IN (SELECT id FROM market_items WHERE con_id = ?)').bind(con.id),
+    env.DB.prepare('DELETE FROM push_subs WHERE con_id = ?').bind(con.id),
+    markDone(env, con, 'messagesPurgedMs'),
+    bump(env, con.id),
+  ]);
+  return purgeOverview(req, env, con);
+}

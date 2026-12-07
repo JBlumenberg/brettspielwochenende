@@ -1,0 +1,132 @@
+import type { Env } from './env';
+import { handleApi } from './api';
+import { errorResponse } from './http';
+import { processInvites, processReminders } from './module/einladungen/invites';
+import { scheduledModules } from './modules';
+import { logSystem } from './module/protokoll/protokoll';
+import { processMailings } from './module/rundmail/rundmail';
+import { processAccess } from './module/konten/accounts';
+import { autoArchive, autoDeleteArchived } from './con';
+import { iconSvg, palette, themeCss, themeOf } from './theme';
+import { modulesOf } from './modulkatalog';
+import { type ConRow, boardClosed } from './con';
+
+export { ConHub } from './module/pinnwand/hub';
+
+/**
+ * Sicherheits-Header für alles, was der Worker ausliefert (statische Dateien: public/_headers, gleiche Werte).
+ * Kein Einbetten in fremde Seiten (Clickjacking), kein Raten des Dateityps, keine Adresse (mit Orga-Link-Schlüssel) an fremde Seiten.
+ */
+export const SECURITY_HEADERS: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'content-security-policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  'referrer-policy': 'same-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+};
+function secured(res: Response): Response {
+  if (res.status === 101 || res.webSocket) return res; // Live-Verbindung unverändert durchreichen
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
+  return out;
+}
+
+/** Seite für eine Con-Adresse, die es nicht gibt (Tippfehler, gelöschte Con). */
+function notFoundPage(): Response {
+  const html = '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">' +
+    '<title>Con nicht gefunden</title><link rel="stylesheet" href="/style.css"></head><body>' +
+    '<main style="max-width:520px;margin:12vh auto;padding:28px 16px;text-align:center;display:grid;gap:14px">' +
+    '<div style="font-size:48px" aria-hidden="true">🔍</div><h1 style="margin:0;font-size:24px">Diese Con gibt es nicht</h1>' +
+    '<p class="help" style="margin:0">Vielleicht ist die Adresse vertippt, oder die Con wurde gelöscht. Auf der Startseite stehen alle aktuellen Cons.</p>' +
+    '<a class="btn btn-primary" href="/" style="justify-self:center">Zur Startseite</a></main></body></html>';
+  return new Response(html, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
+}
+async function conManifest(env: Env, slug: string): Promise<Response> {
+  const c = await env.DB.prepare("SELECT name, settings FROM cons WHERE slug = ? AND status != 'draft'").bind(slug).first<{ name: string; settings: string }>();
+  const name = c ? c.name : 'Spieltisch-Pinnwand', start = '/c/' + slug;
+  return new Response(JSON.stringify({
+    id: start, name, short_name: name.length > 12 ? 'Pinnwand' : name, start_url: start, scope: start, display: 'standalone', lang: 'de',
+    background_color: '#0d1511', theme_color: palette(themeOf(themeFrom(c?.settings))).base,
+    icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
+  }), { headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-cache' } });
+}
+
+/** Farbschema aus den gespeicherten Einstellungen einer Con (ohne die ganze Zeile zu deuten). */
+function themeFrom(settings?: string | null): string {
+  try { return themeOf(JSON.parse(settings || '{}').theme); } catch { return themeOf(''); }
+}
+const conTheme = async (env: Env, slug: string) =>
+  themeFrom((await env.DB.prepare('SELECT settings FROM cons WHERE slug = ?').bind(slug).first<{ settings: string }>())?.settings);
+
+async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname.startsWith('/api/')) {
+      try { return await handleApi(req, { ...env, CTX: ctx, ORIGIN: url.origin }); }
+      catch (e) { return errorResponse(e); }
+    }
+    // Pinnwand einer Con: /c/<kürzel> liefert immer dieselbe Seite (con.html); sie liest das Kürzel aus der Adresse.
+    const cm = url.pathname.match(/^\/c\/([a-z0-9-]{3,40})\/manifest\.webmanifest$/);
+    if (cm) return conManifest(env, cm[1]);
+    // Farbschema der Con: Symbol (Logo/Favicon) und CSS, für Live-Wechsel nach dem Speichern auch einzeln abrufbar
+    const ca = url.pathname.match(/^\/c\/([a-z0-9-]{3,40})\/(icon\.svg|theme\.css)$/);
+    if (ca) {
+      const t = url.searchParams.get('t') ? themeOf(url.searchParams.get('t')) : await conTheme(env, ca[1]);
+      const svg = ca[2] === 'icon.svg';
+      return new Response(svg ? iconSvg(t) : themeCss(t), { headers: {
+        'content-type': svg ? 'image/svg+xml' : 'text/css; charset=utf-8',
+        'cache-control': url.searchParams.get('t') ? 'public, max-age=86400' : 'no-cache' } });
+    }
+    const cp = url.pathname.match(/^\/c\/([a-z0-9-]{3,40})(\/verwaltung|\/anmeldung)?\/?$/);
+    if (cp) {
+      // Unbekanntes Kürzel: nur ein Hinweis mit Rückweg – keine Pinnwand, keine Eingabefelder
+      const row = await env.DB.prepare('SELECT * FROM cons WHERE slug = ?').bind(cp[1]).first<ConRow>();
+      if (!row) return notFoundPage();
+      // Pinnwand bzw. Anmeldung bei dieser Con ausgeschaltet: zur anderen Seite weiter (Verwaltung immer erreichbar)
+      const mods = modulesOf(row);
+      if (!cp[2] && !mods.pinnwand) return Response.redirect(url.origin + '/c/' + cp[1] + '/anmeldung', 302);
+      if (cp[2] === '/anmeldung' && !mods.anmeldung && mods.pinnwand) return Response.redirect(url.origin + '/c/' + cp[1], 302);
+      // Ohne Bedingungs-Kopfzeilen holen: die Seite wird je Anfrage angepasst (Farbschema, „verborgen“) – ein 304 auf die Vorlage wäre falsch
+      const assetReq = new Request(new URL(cp[2] || '/con', url.origin), { headers: { accept: req.headers.get('accept') || 'text/html' } });
+      const [page, theme, closed] = await Promise.all([env.ASSETS.fetch(assetReq), conTheme(env, cp[1]),
+        cp[2] ? Promise.resolve(false) : boardClosed(env, row)]);
+      const icon = '/c/' + cp[1] + '/icon.svg?t=' + encodeURIComponent(theme), css = themeCss(theme);
+      // Eigenes Manifest je Con: Die App auf dem Home-Bildschirm startet direkt diese Con (und bekommt Push).
+      // Farbschema gleich in die Seite, damit nichts erst grün aufblitzt.
+      const res = new HTMLRewriter()
+        .on('link[rel="manifest"]', { element: e => { e.setAttribute('href', '/c/' + cp[1] + '/manifest.webmanifest'); } })
+        .on('link[rel="icon"]', { element: e => { e.setAttribute('href', icon); } })
+        .on('img#con-logo', { element: e => { e.setAttribute('src', icon); } })
+        .on('meta[name="theme-color"]', { element: e => { e.setAttribute('content', palette(theme).base); } })
+        .on('head', { element: e => { e.append('<style id="con-theme" data-theme-key="' + theme + '">' + css + '</style>', { html: true }); } })
+        // Geschlossene Pinnwand: Seite bleibt verborgen, bis der Server den Zugang bestätigt (kein Aufblitzen)
+        .on('body', { element: e => { if (closed) e.setAttribute('class', 'pending'); } })
+        .transform(new Response(page.body, page));
+      // Nie aus dem Browser-Zwischenspeicher: der Inhalt hängt vom Stand der Con ab (z. B. Pinnwand geschlossen)
+      res.headers.set('cache-control', 'no-store'); res.headers.delete('etag'); res.headers.delete('last-modified');
+      return res;
+    }
+    // Normalerweise liefert Cloudflare die Dateien direkt aus; das hier ist nur die Rückfallebene.
+    return env.ASSETS.fetch(req);
+}
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return secured(await handle(req, env, ctx));
+  },
+  /** Zeitgesteuert (alle 20 Minuten): wartende Rundmails, dann Einladungen in kleinen Portionen verschicken. */
+  async scheduled(_ev: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil((async () => {
+      // Ergebnisse auch ins Protokoll (als „System“) – nur wenn etwas passiert ist
+      const sys = (area: string, what: string, r: { sent: number; failed: number }) => (r.sent || r.failed) ? logSystem(env, area, what + ': ' + r.sent + ' verschickt' + (r.failed ? ', ' + r.failed + ' fehlgeschlagen' : '')) : undefined;
+      try { const r = await processMailings(env); if (r.sent || r.failed) console.log('Rundmail', JSON.stringify(r)); await sys('Rundmail', 'Rundmail (zeitgesteuert)', r); } catch (e) { console.error('Rundmail', e); }
+      try { const r = await processInvites(env); if (r.sent || r.failed) console.log('Einladungen', JSON.stringify(r)); await sys('Einladungen', 'Einladungen (zeitgesteuert)', r); } catch (e) { console.error('Einladungen', e); }
+      try { const r = await processReminders(env); if (r.sent || r.failed) console.log('Erinnerungen', JSON.stringify(r)); } catch (e) { console.error('Erinnerungen', e); } // je Con im Protokoll (invites.ts)
+      try { const r = await processAccess(env); if (r.sent || r.failed) console.log('Zugang', JSON.stringify(r)); await sys('Anmeldung', 'Pinnwand-Zugänge (zeitgesteuert)', r); } catch (e) { console.error('Zugang', e); }
+      try { const n = await autoArchive(env); if (n) { console.log('Archiviert', n); await logSystem(env, 'Cons', n + (n === 1 ? ' Con' : ' Cons') + ' automatisch archiviert (eine Woche nach dem Ende)'); } } catch (e) { console.error('Archiv', e); }
+      try { const gone = await autoDeleteArchived(env); if (gone.length) { console.log('Archiv gelöscht', gone.join(', ')); await logSystem(env, 'Cons', 'Archivierte Cons automatisch gelöscht: ' + gone.join(', ')); } } catch (e) { console.error('Archiv löschen', e); }
+      await scheduledModules(env); // z. B. Protokoll: alte Einträge löschen
+      // Datensparsamkeit: Sperr-Einträge (enthalten IP-Adressen) und alte Tageszähler nach 24 Stunden löschen
+      try { await env.DB.prepare('DELETE FROM lockouts WHERE locked_until < ?1 AND last_ms < ?1').bind(Date.now() - 864e5).run(); } catch (e) { console.error('Aufräumen', e); }
+    })());
+  },
+} satisfies ExportedHandler<Env>;

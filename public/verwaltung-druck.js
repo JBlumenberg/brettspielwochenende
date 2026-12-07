@@ -1,0 +1,284 @@
+// Druckansichten für Aushang (alle) und Orga-Hinweise – A4, im Browser „Drucken“ oder „Als PDF sichern“.
+// Gleicher Inhalt wie früher druck/build_pdfs.py, aber direkt aus der Verwaltung (PC, iPad, Handy).
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+const MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+
+/** „Do–So, 25. – 28. November 2027“ */
+export function span(con) {
+  const a = new Date(con.firstDay + 'T12:00:00Z'), b = new Date(con.lastDay + 'T12:00:00Z');
+  const wd = d => WD[d.getUTCDay()], m = d => MON[d.getUTCMonth()];
+  if (con.firstDay === con.lastDay) return wd(a) + ', ' + a.getUTCDate() + '. ' + m(a) + ' ' + a.getUTCFullYear();
+  const same = a.getUTCMonth() === b.getUTCMonth() && a.getUTCFullYear() === b.getUTCFullYear();
+  const left = same ? a.getUTCDate() + '.' : a.getUTCDate() + '. ' + m(a) + (a.getUTCFullYear() === b.getUTCFullYear() ? '' : ' ' + a.getUTCFullYear());
+  return wd(a) + '–' + wd(b) + ', ' + left + ' – ' + b.getUTCDate() + '. ' + m(b) + ' ' + b.getUTCFullYear();
+}
+const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) + (parseInt(b.slice(i, i + 2), 16) - parseInt(a.slice(i, i + 2), 16)) * t).toString(16).padStart(2, '0')).join('');
+
+/** Farben des Farbschemas (heller Modus) aus theme.css der Con; ohne eigenes Schema Grün. */
+export async function themeColors(slug) {
+  let v = {};
+  try {
+    const css = await (await fetch('/c/' + slug + '/theme.css')).text(), m = css.match(/:root\{([^}]*)\}/);
+    if (m) for (const [, k, c] of m[1].matchAll(/(--[\w-]+):(#[0-9a-fA-F]{6})/g)) v[k] = c;
+  } catch { /* Grün */ }
+  const brand = v['--brand'] || '#1e6b3c';
+  return { brand, soft: v['--brand-soft'] || '#e2efe5', ink: v['--brand-ink'] || '#1a5c34', dark: mix(brand, '#000000', 0.32), kicker: mix(brand, '#ffffff', 0.72), sub: mix(brand, '#ffffff', 0.86) };
+}
+
+/* Mehrseitige Dokumente: werden beim Öffnen in echte A4-Blätter aufgeteilt (Bildschirm = Druck),
+   jedes Blatt mit Fußzeile und „Seite x von y“ – in allen Browsern, auch Safari. */
+const SHEETS = `.sheet{width:210mm;height:297mm;margin:12px auto;background:#fff;position:relative;overflow:hidden;box-shadow:0 2px 12px rgb(0 0 0/.2)}
+.sheet-body{position:absolute;left:0;right:0;top:14mm;bottom:15mm;overflow:hidden}
+.sheet.first .sheet-body{top:0}
+.sheet-body>:not(.band):not(.warnband){margin-left:18mm;margin-right:18mm}
+.sheet-body>table{width:calc(100% - 36mm)}
+.sheet-body>:first-child{margin-top:0}
+.sheet-body>.band+:not(.warnband),.sheet-body>.warnband+*{margin-top:6mm}
+.sheet-foot{position:absolute;left:18mm;right:18mm;bottom:0;height:15mm;display:flex;justify-content:space-between;align-items:center;gap:6mm;border-top:.8pt solid #e2dacb;font:8.5pt system-ui,sans-serif;color:#5b6a60}
+#src{display:none}
+@media print{.sheet{margin:0;box-shadow:none;break-after:page}.sheet:last-child{break-after:auto}}`;
+/* Aufteilen: Blöcke der Reihe nach einfüllen; Tabellen und Listen zeilenweise, Überschrift wandert mit dem nächsten Block. */
+const PAGINATE = `(function(){
+var src=document.getElementById('src'),out=document.getElementById('sheets'),foot=src.getAttribute('data-foot'),body;
+function sheet(first){var s=document.createElement('div');s.className='sheet'+(first?' first':'');var b=document.createElement('div');b.className='sheet-body';
+var f=document.createElement('div');f.className='sheet-foot';var l=document.createElement('span');l.textContent=foot;f.appendChild(l);f.appendChild(document.createElement('span'));
+s.appendChild(b);s.appendChild(f);out.appendChild(s);return b;}
+function fits(){return body.scrollHeight<=body.clientHeight+1;}
+function carry(){var l=body.lastElementChild;if(l&&l.tagName==='H3'&&body.children.length>1){body.removeChild(l);return l;}return null;}
+function next(){var h=carry();body=sheet(false);if(h)body.appendChild(h);}
+function run(){
+body=sheet(true);var blocks=[];
+Array.prototype.forEach.call(src.children,function(e){if(e.tagName==='MAIN')Array.prototype.forEach.call(e.children,function(c){blocks.push(c);});else if(e.tagName!=='FOOTER')blocks.push(e);});
+blocks.forEach(function(b){
+ if(b.tagName==='TABLE'||b.tagName==='UL'){
+  var items=Array.prototype.slice.call(b.tagName==='TABLE'?b.querySelectorAll('tr'):b.children),holder=null;
+  items.forEach(function(it){
+   if(!holder){holder=b.cloneNode(false);body.appendChild(holder);}
+   holder.appendChild(it);
+   if(!fits()){holder.removeChild(it);if(!holder.children.length)body.removeChild(holder);next();holder=b.cloneNode(false);body.appendChild(holder);holder.appendChild(it);}
+  });
+ }else{body.appendChild(b);if(!fits()){body.removeChild(b);next();body.appendChild(b);}}
+});
+var all=out.querySelectorAll('.sheet-foot span:last-child');
+Array.prototype.forEach.call(all,function(e,i){e.textContent='Seite '+(i+1)+' von '+all.length;});
+src.parentNode.removeChild(src);
+}
+(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(run);
+})();`;
+function css(c, multi) {
+  return '@page{size:A4;margin:0}' + (multi ? SHEETS : '') + `*{box-sizing:border-box}html,body{margin:0}
+body{font:10.5pt/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;color:#17231c;background:#ddd;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.bar{position:sticky;top:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:#fff;border-bottom:1px solid #ccc;font-size:13px;z-index:2}
+.bar button{font:inherit;font-weight:700;padding:9px 16px;border-radius:10px;border:0;background:${c.brand};color:#fff;cursor:pointer}
+.page{width:210mm;min-height:297mm;margin:12px auto;background:#fff;position:relative;display:flex;flex-direction:column;box-shadow:0 2px 12px rgb(0 0 0/.2)}
+.band{background:${c.brand};color:#fff;display:flex;align-items:center;gap:7mm;padding:7mm 18mm;min-height:44mm}
+.band.dark{background:${c.dark}}
+.band img{width:30mm;height:30mm;border-radius:50%;background:#fff;object-fit:contain;padding:2mm;flex:none}
+.kicker{font-size:9.5pt;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:${c.kicker}}
+.band h1{margin:1mm 0;font-size:28pt;line-height:1.05;font-weight:900}
+.band .sub{color:${c.sub};font-weight:500;font-size:12pt}
+.warnband{background:#b4380a;color:#fff;text-align:center;font-weight:900;font-size:10.5pt;padding:2.5mm;letter-spacing:.04em}
+main{padding:6mm 18mm 0;flex:1}
+h2{margin:0;font-size:21pt;line-height:1.15;font-weight:900}
+h3{margin:6mm 0 2.5mm;font-size:13.5pt;font-weight:900}
+.hero{display:flex;gap:9mm;align-items:center}
+.qr{width:49mm;height:49mm;flex:none;border:1.2pt solid #e2dacb;border-radius:4mm;padding:4mm;background:#fff}
+.qr svg{display:block;width:100%;height:100%}
+.hero p{margin:3mm 0 0;color:#5b6a60;font-size:10.8pt}
+.hero .url{color:${c.brand};font-weight:600;font-size:8.6pt;margin-top:2mm;word-break:break-all}
+.steps{display:grid;grid-template-columns:1fr 1fr;gap:2.2mm 5mm;position:relative}
+.step{border-radius:4mm;padding:2.8mm 4mm 2.8mm 6mm;background:#f4f1ea}
+.step.first{background:${c.soft}}
+.step b.t{display:flex;align-items:center;gap:2.5mm;font-size:11.5pt;margin-bottom:1mm}
+.step b.t::before{content:"";width:3.2mm;height:3.2mm;border-radius:50%;background:${c.brand};flex:none}
+.step.first b.t::before{background:${c.dark}}
+.step p{margin:0;font-size:9pt;line-height:1.3}
+.or{position:absolute;left:50%;top:5mm;transform:translateX(-50%);background:#8a5d12;color:#fff;font-weight:900;font-size:9pt;border-radius:3mm;padding:.6mm 2.6mm}
+.pin{margin-top:5mm;background:#f7ead0;border-radius:4mm;padding:3.5mm 6mm}
+.pin b.t{display:block;color:#8a5d12;font-size:12pt;font-weight:900;margin-bottom:1mm}
+.pin p{margin:0;font-size:9.4pt}
+.help{border-radius:2.5mm;padding:2mm 4mm;font-size:9.1pt}
+.help:nth-child(odd){background:${c.soft}}
+.help b.t{color:${c.ink}}
+footer{margin:4mm 18mm 0;border-top:.8pt solid #e2dacb;padding:3mm 0 6mm;color:#5b6a60;font-weight:500;font-size:9.5pt;display:flex;justify-content:space-between}
+.orga-qr{display:flex;gap:7mm;align-items:center;margin-bottom:2mm}
+.orga-qr .qr{width:43mm;height:43mm;border:1.6pt solid #b4380a}
+.orga-qr p{margin:1.5mm 0 0;font-size:9.6pt}
+.orga-qr .key{color:#b4380a;font-size:9.1pt}
+table{width:100%;border-collapse:collapse}
+td{padding:1.8mm 3mm;vertical-align:top;font-size:8.9pt;line-height:1.3}
+td:first-child{width:50mm;font-weight:700;font-size:9.1pt}
+tr:nth-child(odd) td{background:#f4f1ea}
+tr{break-inside:avoid}
+ul{margin:0;padding-left:5mm}
+li{margin:0 0 1.4mm;font-size:9.1pt;line-height:1.32}
+li::marker{color:${c.brand}}
+h3{break-after:avoid}
+li,.orga-qr,.step,.help,.pin{break-inside:avoid}h3{break-after:avoid}h3+table tr:first-child,h3+ul li:first-child{break-before:avoid}
+@media print{body{background:#fff}.bar{display:none}.page{margin:0;box-shadow:none;min-height:auto}.page.one{height:297mm;overflow:hidden}}`;
+}
+function shell(w, title, c, body, multi) {
+  w.document.open();
+  w.document.write('<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(title) + '</title><style>' + css(c, multi) + '</style></head><body>' +
+    '<div class="bar"><button onclick="print()">Drucken / als PDF sichern</button><span>Tipp: im Druckdialog „Hintergrundgrafiken“ einschalten, falls die Farben fehlen.</span></div>' +
+    (multi ? '<div id="src" data-foot="' + esc(multi) + '">' + body + '</div><div id="sheets"></div><script>' + PAGINATE + '</script>' : body) + '</body></html>');
+  w.document.close(); w.focus();
+}
+
+/** Aushang für alle: QR-Code zur Pinnwand, so funktioniert’s, PIN, Hilfe. */
+export function aushang(w, o) {
+  const { con, url, logo, qr, kontakt, c } = o;
+  const zu = !!con.boardClosed; // Pinnwand nur für Angemeldete (Konto) – sonst Name + PIN
+  const nick = con.nameMode === 'nick', NAME = nick ? '<b>Nickname</b>' : '<b>Vor- und Nachnamen</b>'; // Namensregel der Con
+  const steps = zu ? [
+    ['Anmelden', 'Unten <b>„Anmelden &amp; Benachrichtigungen“</b>: <b>Benutzername</b> und <b>Passwort</b> aus deiner Zugangs-Mail. Das Handy bleibt angemeldet.'],
+    ['Mitspielen', 'Tisch antippen › <b>„Mitspielen“</b> – oder selbst <b>„Tisch eröffnen“</b> und Mitspieler aus der Liste wählen.'],
+    ['Tisch voll?', '<b>„Auf die Warteliste“</b> – wird ein Platz frei, rückst du automatisch nach. Mit <b>„Benachrichtigen“</b> meldet sich dein Handy.'],
+    ['Absprechen', 'Am Tisch: <b>„Chat“</b> für Ersteller und Mitspieler. Noch nicht dabei? <b>„Nachricht an …“</b> den Ersteller.'],
+    ['Spiele &amp; Flohmarkt', 'Zeigen, welche Spiele du <b>mitbringst</b>; bei anderen <b>„Will ich spielen“</b> tippen. Spiele <b>verkaufen</b> oder kaufen.'],
+    ['Infos &amp; Essen', '<b>„Infos“</b>: Mitteilungen, Essenszeiten, Gerichte mit Allergenen. <b>Essensabfrage</b> einmal ausfüllen.'],
+  ] : [
+    ['Mitspielen', '<b>„Mitspielen“</b> antippen, ' + NAME + ' und eine eigene <b>4-stellige PIN</b> eintragen.' + (nick ? ' Auf der Pinnwand steht nur dein Nickname.' : ' Angezeigt wird z. B. „Anna Al.“.')],
+    ['Tisch eröffnen', '<b>„Tisch eröffnen“</b>: Spiel, Tag, Uhrzeit und Plätze. Noch eine Runde? <b>„Neuer Tisch mit diesen Mitspielern“</b>.'],
+    ['Tisch voll?', '<b>„Auf die Warteliste“</b> – wird ein Platz frei, rückst du automatisch nach. Mit <b>„Benachrichtigen“</b> meldet sich dein Handy.'],
+    ['Absprechen', 'Am Tisch: <b>„Chat“</b> für Ersteller und Mitspieler. Noch nicht dabei? <b>„Nachricht an …“</b> den Ersteller.'],
+    ['Spiele &amp; Flohmarkt', 'Zeigen, welche Spiele du <b>mitbringst</b>; bei anderen <b>„Will ich spielen“</b> tippen. Spiele <b>verkaufen</b> oder kaufen.'],
+    ['Infos &amp; Essen', '<b>„Infos“</b>: Mitteilungen, Essenszeiten, Gerichte mit Allergenen. <b>Essensabfrage</b> einmal ausfüllen.'],
+  ];
+  const helps = zu ? [
+    ['Keine Zugangs-Mail?', 'Sie kommt, sobald deine Anmeldung <b>bezahlt</b> ist – auch im <b>Spam</b> nachsehen. Sonst die Orga fragen.'],
+    ['Passwort vergessen?', 'Beim Anmelden <b>„Passwort vergessen?“</b> – der Link kommt per Mail. Benutzername vergessen: die Orga fragen.'],
+    ['Neues Handy?', 'Einfach wieder mit <b>Benutzername</b> und <b>Passwort</b> anmelden – deine Tische sind alle noch da.'],
+    ['Keine Benachrichtigung?', 'Unten <b>„Anmelden &amp; Benachrichtigungen“</b> › <b>Test senden</b>. iPhone: erst <b>Teilen › „Zum Home-Bildschirm“</b>.'],
+    ['Seite bleibt leer?', 'Im <b>WhatsApp-Browser</b>: Menü › <b>„Im Browser öffnen“</b>. Sonst Internet prüfen.'],
+  ] : [
+    ['Erkennt mich nicht mehr?', 'Unten <b>„Anmelden &amp; Benachrichtigungen“</b>: ' + NAME + ' und deine <b>PIN</b> eingeben.'],
+    ['„Name ist schon vergeben“', 'Bist du das? Dann <b>PIN</b> eingeben. Sonst ' + (nick ? 'einen anderen Nickname wählen.' : 'die Orga fragen.')],
+    ['PIN vergessen?', 'Mit E-Mail: <b>„PIN vergessen?“</b> antippen. Sonst gibt dir die Orga eine neue.'],
+    ['Keine Benachrichtigung?', 'Unten <b>„Anmelden &amp; Benachrichtigungen“</b> › <b>Test senden</b>. iPhone: erst <b>Teilen › „Zum Home-Bildschirm“</b>.'],
+    ['Seite bleibt leer?', 'Im <b>WhatsApp-Browser</b>: Menü › <b>„Im Browser öffnen“</b>. Sonst Internet prüfen.'],
+  ];
+  const tip = zu
+    ? '<b class="t">Einmal anmelden – angemeldet bleiben</b><p>Benutzername und Passwort-Link kommen per Mail, sobald du bezahlt hast – das Konto gilt auch bei künftigen Cons. <b>Tipp:</b> Zum Home-Bildschirm hinzufügen.</p>'
+    : '<b class="t">Deine PIN gut merken!</b><p>Mit ' + (nick ? 'Nickname' : 'Vor- und Nachnamen') + ' und PIN erkennt dich die Pinnwand auf jedem Gerät wieder. <b>Tipp:</b> Zum Home-Bildschirm hinzufügen – dann ist sie mit einem Tipp da. Eine <b>E-Mail</b> (optional) hilft, wenn du die PIN vergisst.</p>';
+  shell(w, con.name + ' – Aushang', c, '<div class="page one">' +
+    '<div class="band"><img src="' + esc(logo) + '" alt=""><div><div class="kicker">Spieltisch-Pinnwand</div><h1>' + esc(con.name) + '</h1><div class="sub">' + esc(con.subtitle || span(con)) + '</div></div></div>' +
+    '<main><div class="hero"><div class="qr">' + qr + '</div><div><h2>Scannen. Partie wählen.<br>Mitspielen.</h2>' +
+    '<p>Alle Spieltische mit freien Plätzen, Räumen und Uhrzeiten – ' + esc(span(con)) + '. Mitspielen, selbst einen Tisch eröffnen, Spiele tauschen. ' +
+      (zu ? '<b>Ohne App</b> – mit deinem Zugang aus der Zahlungsbestätigung.' : '<b>Ohne App, ohne Konto.</b>') + '</p>' +
+    '<p class="url">' + esc(url.replace(/^https?:\/\//, '')) + '</p></div></div>' +
+    '<h3>So funktioniert’s</h3><div class="steps">' + steps.map(([t, b], i) => '<div class="step' + (i < 2 ? ' first' : '') + '"><b class="t">' + t + '</b><p>' + b + '</p></div>').join('') + (zu ? '' : '<span class="or">oder</span>') + '</div>' +
+    '<div class="pin">' + tip + '</div>' +
+    '<h3>Hilfe, es klappt nicht</h3><div>' + helps.map(([t, b]) => '<div class="help"><b class="t">' + t + '</b>  ' + b + '</div>').join('') + '</div></main>' +
+    '<footer><span>Fragen oder Probleme? Sprich ' + esc(kontakt || 'die Orga') + ' an.</span></footer></div>');
+}
+
+/** Orga-Hinweise: Zugang (optional QR eines Orga-Links), was die Verwaltung kann, am Tisch, häufige Fälle. */
+export function orgaHinweise(w, o) {
+  const { con, logo, orgaUrl, orgaQr, c } = o;
+  const table = rows => '<table>' + rows.map(([t, b]) => '<tr><td>' + t + '</td><td>' + b + '</td></tr>').join('') + '</table>';
+  const list = items => '<ul>' + items.map(t => '<li>' + t + '</li>').join('') + '</ul>';
+  const body =
+    '<div class="band dark"><img src="' + esc(logo) + '" alt=""><div><div class="kicker">Spieltisch-Pinnwand · Orga</div><h1>Orga-Hinweise</h1><div class="sub">' + esc(con.name + ' · ' + span(con)) + '</div></div></div>' +
+    (orgaUrl ? '<div class="warnband">NUR FÜR DIE ORGA · NICHT AUSHÄNGEN · ENTHÄLT EINEN ORGA-ZUGANG</div>' : '') +
+    '<main>' +
+    (orgaUrl ? '<div class="orga-qr"><div class="qr">' + orgaQr + '</div><div><h2 style="font-size:15pt">Orga-Modus einschalten</h2>' +
+      '<p>QR-Code mit dem eigenen Handy scannen. Oben erscheint der Balken <b>„🛡️ Orga“</b> mit <b>Einstellungen</b>. Der Modus bleibt auf diesem Gerät, bis du <b>„Orga-Modus beenden“</b> tippst.</p>' +
+      '<p class="key"><b>Der QR-Code ist ein Schlüssel:</b> nicht fotografieren lassen, nicht teilen, Blatt nicht liegen lassen. Weitergegeben oder Gerät verloren: Der Admin sperrt den Link unter <b>Admin › Orga-Links</b>.</p></div></div>' : '') +
+    '<h3>Zugang</h3>' + table([
+      ['Admin', 'Ganz unten auf der Pinnwand <b>„Admin-Anmeldung“</b> mit Benutzername und Passwort (und, falls eingeschaltet, dem Code aus der Authenticator-App). Dann oben <b>„⚙️ Einstellungen“</b>: die Verwaltung mit fünf Gruppen zum Aufklappen.'],
+      ['Teilnehmende', 'Mit <b>Konto</b> (Benutzername + Passwort; die Zugangs-Mail kommt automatisch, sobald <b>bezahlt</b>). Ohne Anmeldung: <b>Person anlegen</b> mit PIN.'],
+      ['Helfer (Orga-Link)', '<b>Admin › Orga-Links</b> › Orga-Link erstellen (mit Bezeichnung, z. B. „Anna“). Wer den Link öffnet, ist auf diesem Gerät im Orga-Modus – ohne Passwort. Sperren geht jederzeit.'],
+      ['Wichtig', 'Orga-Links und Admin-Passwörter nie in Gruppen-Chats posten. Zum Teilen der Pinnwand nur die normale Adresse oder den <b>„Teilen“</b>-Knopf benutzen.'],
+    ]) +
+    '<h3>Was die Verwaltung kann („⚙️ Einstellungen“)</h3>' + table([
+      ['Con', '<b>Zeitraum</b> (Beginn/Ende, „Tische eröffnen ab“, Mitspielen nur während der Con), <b>Name &amp; Aussehen</b> (Farbschema, Logo, Favicon), <b>Essensplan</b> (Mahlzeiten, Zeiten, Gerichte).'],
+      ['Anmeldung einrichten', 'Offen von–bis, Plätze und Warteliste, Texte (Info, Datenschutz, Zahlung), Zimmerarten, Verpflegung und Preise.'],
+      ['Teilnehmende', '<b>Anmeldungen</b> (neue anhaken › <b>Zusage + Zahlungsaufforderung</b> oder <b>Warteliste</b>; bezahlt, <b>Helfer, ohne Kosten</b>, ✉️ Mail; 🌾 = Allergie), <b>Zimmerplan</b> (automatisch zuordnen), <b>Ankunft</b> (alle alphabetisch abhaken, mit Zimmer), <b>Export &amp; Druck</b> (CSV, Teilnehmerliste, Namensschilder), <b>Küche</b> (mit Allergien), <b>Kochen &amp; Einkaufen</b> und <b>Rezeptsammlung</b> (Selbstversorger), <b>Rundmail</b>, <b>Einladungen</b> (auch als Helfer).'],
+      ['Pinnwand', '<b>Spielräume &amp; Tische</b> (Räume, Tisch-Nr., Felder beim Tisch-Eröffnen), <b>Schnellauswahl</b> (Kneipenquiz, Clocktower, Fillergames, eigene Spiele), <b>Personen &amp; PINs</b> (wer darf drauf, Person anlegen, Name, PIN, löschen), <b>Mitteilungen</b> (mit Push), <b>Essensabfragen</b>, Aushang &amp; Orga-Hinweise.'],
+      ['Admin (nur Admins)', '<b>Orga-Links</b>, Admin-Zugang (Passwort, Zwei-Faktor), <b>Admins</b> einladen (nur Haupt-Admin), <b>Teilnehmer-Konten</b> (zurücksetzen, löschen, Zwei-Faktor), <b>Daten nach der Con</b> (sensible Daten, Nachrichten, Anmelde- und Pinnwand-Daten – Schritt für Schritt), <b>Bug melden / Wunsch</b>.'],
+    ]) +
+    '<h3>Am Tisch (im Orga-Modus)</h3>' + list([
+      'Jeden Tisch <b>bearbeiten</b> (Zeit, Dauer, Raum, Plätze, Hinweise), Anmeldung <b>schließen/öffnen</b>, Tisch <b>löschen</b>.',
+      'Mitspieler <b>eintragen</b> (auch vor Con-Beginn) und <b>entfernen</b> – die Warteliste rückt automatisch nach; wer Benachrichtigungen an hat, bekommt eine Nachricht. Beim Tippen grenzt sich die Liste der Personen ein; ist die Pinnwand nur für Angemeldete, geht nur jemand aus der Liste.',
+      '<b>Kneipenquiz</b> und <b>Blood on the Clocktower</b>: <b>Mit-Leitung</b> eintragen (belegt keinen Platz). Kneipenquiz: <b>Gruppen auslosen</b>.',
+      'Spiele &amp; Flohmarkt direkt auf der Pinnwand prüfen und unpassende Einträge entfernen. Die Zahl neben jedem mitgebrachten Spiel (Heatmap) zeigt, wie viele es spielen wollen – gut, um Tische zu planen.',
+      'Alle Orga-Änderungen stehen im Verlauf des Tisches als <b>„von Orga“</b>.',
+    ]) +
+    '<h3>Häufige Fälle</h3>' + table([
+      ['Wichtige Ansage an alle', 'Pinnwand › <b>Mitteilungen</b> › Mitteilung veröffentlichen. Alle sehen einen Hinweis; wer Benachrichtigungen an hat, bekommt sie aufs Handy.'],
+      ['Wer darf auf die Pinnwand?', 'Pinnwand › <b>Personen &amp; PINs</b>: automatisch nur Angemeldete, sobald die Con eine Anmeldung nutzt (oder fest offen/zu). Helfer und Gäste: dort <b>„Person anlegen“</b>.'],
+      ['Pinnwand-Zugang', 'Kommt per Mail, sobald <b>bezahlt</b>. Nochmal: Teilnehmende › Anmeldungen › <b>„Zugang erneut schicken“</b>. Passwort vergessen: selbst auf der Pinnwand oder Admin › Teilnehmer-Konten.'],
+      ['PIN vergessen', 'Mit hinterlegter E-Mail geht es selbst über <b>„PIN vergessen?“</b>. Sonst: Pinnwand › Personen &amp; PINs › <b>Neue PIN</b>, persönlich sagen.'],
+      ['Person ohne Handy', 'Am Tisch <b>„Mitspieler“</b> › aus der Liste wählen und eintragen. Ist sie nicht angemeldet (z. B. Helfer): erst <b>Personen &amp; PINs › Person anlegen</b>.'],
+      ['Zwei Personen, ein Handy', 'Mit Konto: nacheinander mit beiden Benutzernamen anmelden – beide bleiben auf dem Handy. Ohne Konto: <b>„Weitere Person“</b> mit eigenem Namen und PIN.'],
+      ['Namen', 'Alle geben <b>Vor- und Nachnamen</b> ein, angezeigt wird „Anna Al.“ (bei Gleichstand „Anna Alb.“). Oder <b>nur Nicknamen</b>: Pinnwand › Personen &amp; PINs. Ändern: dort je Person.'],
+      ['Spaß- oder Doppeleintrag', 'Personen &amp; PINs › <b>Person löschen</b>. Eröffnete Tische bleiben – bei Bedarf einzeln löschen.'],
+      ['Ankunft und Schlüssel', 'Teilnehmende › <b>Ankunft</b>: Namen antippen = angekommen, daneben das Zimmer. Auf Papier: Export &amp; Druck › <b>Teilnehmerliste</b>.'],
+      ['Helfer (kostenlos)', 'Anmeldungen › <b>„Helfer, ohne Kosten“</b> anhaken – oder gleich so einladen (Einladungen › Von Hand): Die Mail sagt, dass sie nichts zahlen.'],
+      ['Essen und Allergien', 'Teilnehmende › <b>Küche</b>: Zahlen je Tag und Mahlzeit, darüber alle <b>Allergien</b> mit Namen – zum Drucken für die Küche. Selbstversorger: <b>Kochen &amp; Einkaufen</b> druckt Kochplan (mit Allergenen) und Einkaufsliste.'],
+    ]) +
+    '<h3>Gut zu wissen</h3>' + list([
+      '<b>Entwurf</b> sehen nur Admin und Orga, <b>aktiv</b> alle. <b>Eine Woche nach dem Ende</b> wird die Con archiviert – dann sieht sie nur noch der Admin. Nächste Con: <b>neue Con aus Vorlage</b>.',
+      'Partien bleiben bis <b>1 Std. nach ihrem geplanten Ende</b> auf der Pinnwand, danach im <b>Archiv</b>.',
+      'Alle Zeiten gelten in der Zeitzone der Con, egal wie das Handy eingestellt ist. Die Pinnwand aktualisiert sich live.',
+      '<b>„Will ich spielen“</b> bei mitgebrachten Spielen: nur wer bestätigt angemeldet ist und bezahlt hat (ohne Anmeldung: alle auf der Pinnwand). Sichtbar ist nur die Anzahl, keine Namen.',
+      '<b>Konten</b> gelten über die Con hinaus, bis die Person oder der Admin sie löscht.',
+    ]) + '</main>' +
+    '<footer><span>' + (orgaUrl ? 'Vertraulich – nur für die Orga der ' : 'Für die Orga der ') + esc(con.name) + '.</span></footer>';
+  const foot = (orgaUrl ? 'Vertraulich – nur für die Orga der ' : 'Orga-Hinweise · ') + con.name;
+  shell(w, con.name + ' – Orga-Hinweise' + (orgaUrl ? ' (vertraulich)' : ''), c, body, foot);
+}
+
+/**
+ * Schriftgröße der Namensschilder (läuft im Druckfenster, nachdem die Schrift geladen ist): eine Größe für alle –
+ * die größte, bei der mindestens 9 von 10 Namen in eine Zeile passen. Nur Namen, die dann nicht passen, werden
+ * einzeln kleiner (bis 16 pt); noch längere brechen um.
+ */
+const BADGE_FIT = `(function(){
+  var names = Array.prototype.slice.call(document.querySelectorAll('.badge .name'));
+  var fits = function(n){ return n.scrollWidth <= n.clientWidth + 1; };
+  var set = function(n, pt){ n.style.fontSize = pt + 'pt'; };
+  var run = function(){
+    var sizes = [30, 28, 26, 24, 22, 20], base = 20;
+    for (var i = 0; i < sizes.length; i++) {
+      names.forEach(function(n){ set(n, sizes[i]); });
+      if (names.filter(fits).length >= Math.max(1, Math.floor(names.length * 0.9))) { base = sizes[i]; break; }
+    }
+    names.forEach(function(n){
+      var pt = base; set(n, pt);
+      while (!fits(n) && pt > 16) { pt -= 1; set(n, pt); }
+      if (!fits(n)) n.classList.add('wrap');
+    });
+  };
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(run);
+})();`;
+
+/** Namensschilder: 10 je A4-Seite (90 × 55 mm, Visitenkartengröße, passt in übliche Namensschild-Hüllen), mit Schnittlinien. */
+export function nameBadges(w, o) {
+  const { people, conName, logo, c, mode = 'nick-big' } = o;
+  // mode: nick-big = Nickname groß, Name klein (Standard) · name-big = Name groß, Nickname klein · name = nur Name · nick = nur Nickname
+  // (ohne Nickname steht dort der Vorname). Leere Zeile klein fällt weg, ebenso wenn sie gleich groß wäre.
+  const badge = p => {
+    const full = (p.firstName + ' ' + p.lastName).trim(), nick = p.nickname || '';
+    const [big, small] = mode === 'name-big' ? [full, nick] : mode === 'name' ? [full, ''] : mode === 'nick' ? [nick || p.firstName, ''] : [nick || p.firstName, full];
+    return '<div class="badge"><div class="top"><img src="' + esc(logo) + '" alt=""><span>' + esc(conName) + '</span></div>' +
+      '<div class="name">' + esc(big) + '</div>' + (small && big !== small ? '<div class="full">' + esc(small) + '</div>' : '') + '</div>';
+  };
+  const pages = [];
+  for (let i = 0; i < people.length; i += 10) pages.push(people.slice(i, i + 10));
+  const extra = `.sheet{width:210mm;height:296mm;margin:12px auto;background:#fff;padding:11mm 15mm;display:grid;grid-template-columns:90mm 90mm;grid-auto-rows:55mm;align-content:start;box-shadow:0 2px 12px rgb(0 0 0/.2);break-after:page}
+.badge{border:.3mm dashed #aaa;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:4mm 5mm;overflow:hidden;position:relative}
+.badge .top{position:absolute;top:0;left:0;right:0;height:11mm;background:${c.brand};color:#fff;display:flex;align-items:center;gap:2.5mm;padding:0 4mm;font-weight:700;font-size:9pt}
+.badge .top img{width:7mm;height:7mm;border-radius:50%;background:#fff;padding:.4mm;object-fit:contain}
+.badge .name{margin-top:8mm;font-size:28pt;font-weight:900;line-height:1.25;padding:0 0 .06em;color:#17231c;width:100%;white-space:nowrap;overflow:hidden}
+.badge .name.wrap{white-space:normal;overflow-wrap:anywhere}
+.badge .full{margin-top:1.5mm;font-size:11pt;color:#5b6a60}
+@media print{.sheet{margin:0;box-shadow:none}.sheet:last-child{break-after:auto}}.badge{break-inside:avoid}`;
+  w.document.open();
+  w.document.write('<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(conName) + ' – Namensschilder</title><style>' + css(c) + extra + '</style></head><body>' +
+    '<div class="bar"><button onclick="print()">Drucken / als PDF sichern</button><span>' + people.length + ' Namensschilder · 90 × 55 mm, an den gestrichelten Linien ausschneiden. Beim Drucken „Tatsächliche Größe“ (100 %) wählen.</span></div>' +
+    pages.map(pg => '<div class="sheet">' + pg.map(badge).join('') + '</div>').join('') + '<script>' + BADGE_FIT + '</script></body></html>');
+  w.document.close(); w.focus();
+}
