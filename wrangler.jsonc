@@ -14,7 +14,7 @@
   },
   // Ohne database_id: `wrangler deploy` legt die Datenbank beim ersten Mal selbst an (auch über den Deploy-Knopf).
   "d1_databases": [
-    { "binding": "DB", "database_name": "con-verwaltung", "migrations_dir": "migrations","database_id": "f9539f3f-4b9f-4e9a-9a0d-2204cb4515b5" }
+    { "binding": "DB", "database_name": "con-verwaltung", "database_id": "f9539f3f-4b9f-4e9a-9a0d-2204cb4515b5", "migrations_dir": "migrations" }
   ],
   // Live-Verbindung je Con (WebSocket). Im Free-Plan nur SQLite-basierte Durable Objects.
   "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "ConHub" }] },
