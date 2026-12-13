@@ -5,13 +5,13 @@
 // Modul der Pinnwand mit fester Schnittstelle: sieht nur ctx (siehe CTX in 90-start.js), meldet sich bei PinnwandModul an.
 // Quelle für public/pinnwand-<datei>.js (tools/pinnwand-bauen.mjs); geladen nur, wenn das Modul an ist und der Zugang bestätigt.
 PinnwandModul.registrieren('statistik', ctx => {
-  const { $, el, btn, icon, toast, norm, plural, isQuizName, DAYS, SHORT, dayKeys, call, auth, refresh, updateGameList } = ctx;
+  const { $, el, btn, icon, toast, norm, plural, isQuizName, DAYS, SHORT, call, auth, refresh, updateGameList } = ctx;
   /* ---------- Statistik ---------- */
   const ST_VIEWS = [['overview','Überblick'], ['games','Spiele'], ['people','Personen']];
   let stAgg = null, stats = null, statsLoading = false, stView = 'overview', stDay = 'all', stPlanned = false, stQuery = '';
   const stOpen = new Set();
-  const fmtDay = ms => { const d = new Date(ms); return ['So','Mo','Di','Mi','Do','Fr','Sa'][new Date(d.toLocaleString('en-US', {timeZone:'Europe/Berlin'})).getDay()] + ' ' + d.toLocaleDateString('de-DE', {timeZone:'Europe/Berlin', day:'2-digit', month:'2-digit'}); };
-  const fmtTime = ms => new Date(ms).toLocaleTimeString('de-DE', {timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit'});
+  const fmtDay = ms => { const d = new Date(ms); return (window.CV?.lang === 'en' ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] : ['So','Mo','Di','Mi','Do','Fr','Sa'])[new Date(d.toLocaleString('en-US', {timeZone:'Europe/Berlin'})).getDay()] + ' ' + d.toLocaleDateString((window.CV?.locale || 'de-DE'), {timeZone:'Europe/Berlin', day:'2-digit', month:'2-digit'}); };
+  const fmtTime = ms => new Date(ms).toLocaleTimeString((window.CV?.locale || 'de-DE'), {timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit'});
   const inc = (map, k, n = 1) => map.set(k, (map.get(k) || 0) + n);
   const pName = i => stats.people[i].name;
 
@@ -97,7 +97,7 @@ PinnwandModul.registrieren('statistik', ctx => {
 
   function renderStats(){
     segButtons($('st-views'), ST_VIEWS, stView, k => { stView = k; stQuery = ''; renderStats(); $('st-body').scrollTop = 0; });
-    segButtons($('st-days'), [['all', 'Alle'], ...dayKeys.map(k => [k, SHORT[k]])], stDay, k => { stDay = k; renderStats(); });
+    segButtons($('st-days'), [['all', 'Alle'], ...ctx.dayKeys.map(k => [k, SHORT[k]])], stDay, k => { stDay = k; renderStats(); });
     const body = $('st-body'); body.replaceChildren();
     if (!stats) {
       if (statsLoading) { const sk = el('div', 'st-sec'); [['100%', 70], ['100%', 120], ['70%', 18], ['100%', 160]].forEach(([w, h]) => { const s = el('div', 'sk'); s.style.width = w; s.style.height = h + 'px'; sk.append(s); }); body.append(sk); }
@@ -135,7 +135,10 @@ PinnwandModul.registrieren('statistik', ctx => {
       body.append(b);
     }
     const kpis = el('div', 'kpis');
-    [[a.M.length, a.M.length === 1 ? 'Partie' : 'Partien'], [a.games.length, a.games.length === 1 ? 'Spiel' : 'Spiele'], [a.people.length, a.people.length === 1 ? 'Person' : 'Personen'], [a.seats, 'Plätze belegt']]
+    const EN = window.CV?.lang === 'en'; // Partie und Spiel heißen englisch beide „game“ – hier eindeutig
+    [[a.M.length, EN ? (a.M.length === 1 ? 'play' : 'plays') : a.M.length === 1 ? 'Partie' : 'Partien'],
+      [a.games.length, EN ? (a.games.length === 1 ? 'different game' : 'different games') : a.games.length === 1 ? 'Spiel' : 'Spiele'],
+      [a.people.length, a.people.length === 1 ? 'Person' : 'Personen'], [a.seats, 'Plätze belegt']]
       .forEach(([v, l]) => { const k = el('div', 'kpi'); k.append(el('b', null, v), el('span', null, l)); kpis.append(k); });
     body.append(kpis);
 
@@ -145,7 +148,7 @@ PinnwandModul.registrieren('statistik', ctx => {
     const variety = topOf(a.people.slice().sort((x, y) => y.games.size - x.games.size || x.name.localeCompare(y.name, 'de')), x => x.games.size);
     if (variety && variety.best > 1) h.append(hl('🧭', 'Meiste verschiedene Spiele', variety.names, plural(variety.best, 'Spiel', 'Spiele')));
     const big = a.M.reduce((m, x) => x.n > m.n ? x : m, a.M[0]);
-    h.append(hl('👥', 'Größte Runde', stats.games[big.g].name, plural(big.n, 'Person', 'Personen') + ', ' + SHORT[big.tag] + ' ' + big.uhrzeit));
+    h.append(hl('👥', 'Größte Runde', stats.games[big.g].name, plural(big.n, 'Person', 'Personen') + ', ' + (window.CV ? window.CV.t(SHORT[big.tag]) : SHORT[big.tag]) + ' ' + big.uhrzeit));
     const hosts = [...a.hosts].map(([i, n]) => ({name: pName(i), n})).sort((x, y) => y.n - x.n || x.name.localeCompare(y.name, 'de'));
     const th = topOf(hosts, x => x.n); if (th) h.append(hl('🎩', 'Meiste Tische eröffnet', th.names, plural(th.best, 'Tisch', 'Tische')));
     const duos = [...a.pairs].filter(([, n]) => n >= 2).sort((x, y) => y[1] - x[1]).map(([k, n]) => { const [i, j] = k.split('|').map(Number); return {name: pName(i) + ' & ' + pName(j), n}; });
@@ -156,7 +159,7 @@ PinnwandModul.registrieren('statistik', ctx => {
     if (room && a.rooms.size > 1) h.append(hl('📍', 'Beliebtester Raum', room[0], plural(room[1], 'Partie', 'Partien')));
     body.append(section('Highlights', h));
 
-    if (stDay === 'all') body.append(section('Partien pro Tag', hbars(dayKeys.map(k => [DAYS[k], a.days.get(k) || 0]))));
+    if (stDay === 'all') body.append(section('Partien pro Tag', hbars(ctx.dayKeys.map(k => [DAYS[k], a.days.get(k) || 0]))));
     body.append(section('Startzeiten', hbars([...a.hours].sort((x, y) => x[0].localeCompare(y[0])).map(([k, v]) => [Number(k) + ' Uhr', v]))));
     if (a.rooms.size > 1) body.append(section('Räume', hbars([...a.rooms].sort((x, y) => y[1] - x[1]))));
     body.append(section('Top 5 Spiele', hbars(a.games.slice(0, 5).map(g => [g.name, g.count]))));

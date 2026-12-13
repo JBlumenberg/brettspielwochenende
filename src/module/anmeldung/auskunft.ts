@@ -6,6 +6,7 @@ import { conDate, refNo, withTexts } from '../../textvars';
 import { euro, loadRegSettings } from './registration';
 import { GENDER, SMOKER } from './regadmin';
 import { MEALS, signupPolls } from '../essen/meals';
+import { defaultLang } from '../../i18n/i18n';
 
 /*
  * Datenauskunft nach Art. 15 DSGVO: alles, was die Con-Verwaltung zu einer Person gespeichert hat, als Text –
@@ -170,6 +171,16 @@ async function build(req: Request, env: Env, con: ConRow, regId: string, toRaw: 
     if (picks.length) row('Angemeldet zu Mahlzeiten', picks.map(x => dd(x.day) + ' ' + (MEALS[x.meal as keyof typeof MEALS] || x.meal)).join(', '));
     const push = await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE person_id = ?').bind(p.id).first<{ n: number }>();
     if (push?.n) row('Push-Benachrichtigungen', 'auf ' + push.n + (push.n === 1 ? ' Gerät' : ' Geräten') + ' eingeschaltet (gespeichert ist nur eine technische Adresse des Browsers)');
+    const np = await env.DB.prepare('SELECT fav_new, fav_free, remind_min FROM notify_prefs WHERE person_id = ?').bind(p.id).first<{ fav_new: number; fav_free: number; remind_min: number }>();
+    if (np && (np.fav_new || np.fav_free || np.remind_min)) row('Benachrichtigungen nach Wahl', [np.fav_new ? 'neuer Tisch mit Favorit' : '', np.fav_free ? 'Platz frei bei Favorit' : '',
+      np.remind_min ? 'Erinnerung ' + np.remind_min + ' Minuten vor eigenen Partien' : ''].filter(Boolean).join(', '));
+    const { results: sks } = await env.DB.prepare('SELECT from_ms, until_ms, kinds, kind_text FROM runde_gesucht WHERE person_id = ? ORDER BY from_ms').bind(p.id)
+      .all<{ from_ms: number; until_ms: number; kinds: string; kind_text: string }>();
+    const skKinds = (sk: { kinds: string; kind_text: string }) => { let k: string[] = []; try { k = JSON.parse(sk.kinds); } catch { /* leer */ } return [...k, sk.kind_text].filter(Boolean).join(', '); };
+    if (sks.length) row('Sucht eine Runde', sks.map(sk => { const k = skKinds(sk), span = when(sk.from_ms) + ' bis ' + when(sk.until_ms); return k ? span + ' (' + k + ')' : span; }).join('; ')
+      + ' (für alle auf der Pinnwand mit Anzeigenamen sichtbar)');
+    const cal = await env.DB.prepare('SELECT created_ms FROM calendar_keys WHERE person_id = ?').bind(p.id).first<{ created_ms: number }>();
+    if (cal) row('Kalender-Abo', 'eingerichtet am ' + when(cal.created_ms) + ' (gespeichert ist nur ein Prüfwert des geheimen Schlüssels)');
   }
 
   // --- Konto
@@ -217,6 +228,6 @@ export async function dataReportSend(req: Request, env: Env, con: ConRow, regId:
   const b = await readBody(req), r = await build(req, env, con, regId, b.to);
   if (!(await mailCfg(env))) fail(409, 'Der E-Mail-Versand ist noch nicht eingerichtet.');
   if ((await mailBudget(env)) <= 0) fail(429, 'Das Tageskontingent für Mails ist aufgebraucht. Bitte morgen noch einmal.');
-  await sendMail(env, r.to, r.subject, r.text);
+  await sendMail(env, r.to, r.subject, r.text, await defaultLang(env)); // feste Bezeichnungen in der Sprache der Instanz
   return json({ ok: true, to: r.to });
 }

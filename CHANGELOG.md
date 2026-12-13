@@ -2,6 +2,175 @@
 
 Neue Versionen übernehmen: siehe [docs/Update.md](docs/Update.md).
 
+## 0.56.0 – Dezember 2026
+
+- **Raumpläne (für Fortgeschrittene):** Unter Verwaltung › Pinnwand › Spielräume & Tische gibt es den Schalter „Raumpläne“. Dann lässt sich je Raum ein Bild hochladen (Foto, Skizze oder Grundriss) und jeder Tisch des Raums darauf platzieren – Tisch antippen und auf den Plan tippen, danach ziehen oder mit den Pfeiltasten verschieben. Die Raumübersicht der Pinnwand zeigt dann den Plan mit farbigen Punkten (frei, Plätze frei, voll) und den Zeitregler wie bisher; „Plan / Kacheln“ schaltet um, nicht platzierte Tische stehen darunter. Der Browser verkleinert das Bild vor dem Hochladen (höchstens 1600 Pixel, dabei fallen Ortsangaben aus Fotos weg). Plätze bleiben beim Umbenennen und Umsortieren der Tische; wechselt ein Tisch den Raum, muss er neu platziert werden. Beim Kopieren einer früheren Con kommen Pläne und Plätze mit (gespeicherte Vorlagen enthalten nur die Plätze). Die Demo zeigt einen Plan für den Saal; Hochladen ist dort gesperrt.
+- **Demo nach Updates sofort aktuell:** Bringt ein Update neue Demo-Daten mit, setzt sich die Demo beim nächsten Zeitplan-Lauf (spätestens nach 20 Minuten) von selbst neu auf – vorher erst in der nächsten Nacht. So erscheinen z. B. die Kennzahlen aus 0.55 gleich.
+- **Lasttest** (`tools/lasttest.mjs`, nur lokal) an die heutige Schnittstelle angepasst und strenger: grün nur ohne Serverfehler, mit allen Live-Verbindungen, ohne Überbuchung und mit vollständigem Nachrücken. Ergebnis für 0.56: 200 Geräte, 180 gleichzeitige Anmeldungen auf 20 Tische in unter einer Sekunde, kein Fehler.
+
+## 0.55.0 – Dezember 2026
+
+- **Änderungshistorie mit „Wiederherstellen“** (Verwaltung › Con › Änderungshistorie): Admins und Orga-Links sehen, welche Einstellungen wer wann geändert hat – Zeitraum, Name und Aussehen, Module, Anmelde-Einstellungen, Essensplan, Räume und Tische, Schnellauswahl. Ein Klick auf „Wiederherstellen“ setzt genau das zurück, was bei diesem Eintrag geändert wurde. Wurde es seitdem wieder geändert, fragt die App erst nach und nennt den jetzigen Wert. Module und die Fragen, über die ein Admin entscheidet (Geschlecht, divers, Rauchen, Wunsch-Zimmerpartner), stellt nur ein Admin wieder her. Das Wiederherstellen steht selbst in der Historie und lässt sich genauso zurücknehmen. Umbenannte Räume und Tische werden zurückbenannt; Partien und Tisch-QR-Codes ziehen mit. Nicht rückgängig zu machen sind verschickte Mails und Push-Nachrichten, gelöschte Daten, Zahlungen sowie Änderungen an Anmeldungen und Personen (für die werden keine alten Werte gespeichert). Gehört zum Modul „Protokoll“; das volle Protokoll sehen weiter nur Admins. In der Demo zeigen drei Beispiel-Einträge, wie es geht.
+- **Vergleich über Cons** (Startseite › Einstellungen › Kennzahlen, ab zwei gesicherten Cons): die letzten sechs Cons nebeneinander – Teilnehmende, Übernachtung, Tagesgäste, Anmeldungen, Zimmerbelegung, Tische, volle Tische, Plätze, verschiedene Spielende, Wartelisten, Raumnutzung – mit Veränderung zur vorherigen Con und Balken der Teilnehmenden. Noch laufende Cons sind als „läuft noch“ markiert. „Als CSV (Excel)“ lädt alles für die Planung herunter.
+- **Demo mit allem Neuen:** Die Demo zeigt jetzt Kennzahlen der laufenden Demo-Con (Verwaltung › Daten nach der Con) und zweier früherer Cons, eine Essensfrage bei der Anmeldung mit Antworten, eine Pizza-Abfrage auf der Pinnwand, Essens- und Speiseplan, Schwierigkeit und „Ich erkläre die Regeln“ an den Tischen, fünf Suchende (eine Person mit zwei Zeiten, mit eigener Spielart) samt Einladung, Tisch-Chats, Direkt- und Flohmarkt-Nachrichten. Ein eigener Test (test/demo-daten.test.ts) prüft das nächtliche Zurücksetzen.
+- **Runde suchen – eigene Spielart:** Neben den festen Spielarten gibt es ein freies Feld „Eigene Spielart oder Wunsch“ (bis 60 Zeichen), das in der Liste „Suchen eine Runde“ mit angezeigt wird (Migration 0048).
+
+## 0.54.1 – Dezember 2026
+
+- **Runde suchen – mehrere Zeiten:** Man kann jetzt bis zu 6 Suchen gleichzeitig haben (z. B. Samstag Nachmittag und Samstag Abend), jede mit eigenen passenden Tischen, einzeln „Ändern“ und „Beenden“, dazu „Weitere Zeit suchen“. Zeiten derselben Person dürfen sich nicht überschneiden. Mitspielen beendet nur die Suche, in deren Zeit die Partie beginnt (Migration 0047).
+- **Flohmarkt – „Nur eigene“:** Neben „Nur verfügbare“ zeigt ein zweiter Filter nur die eigenen Angebote (erscheint, sobald man etwas anbietet); oben steht dazu „… · 2 von dir“.
+- **Mein Plan – gleiche Spalte:** Die Art („Du spielst mit“, „Programm“, „Essen“ …) hat überall dieselbe Breite, die Titel beginnen untereinander; am Handy steht die Art über dem Titel.
+- **Behoben – Essen auf der Pinnwand:** „Essen: meine Auswahl“ ließ in 0.54.0 die Abfrage verschwinden und blendete alle Tische aus, bis man die Seite neu lud. Seit 0.54.0 durfte die Orga außerdem fremde Spiele und Wunschspiele nicht mehr bearbeiten oder entfernen, und nach dem Ende der Con blieben manche Knöpfe stehen. Eine neue Prüfung (`check:js`) stellt sicher, dass Module nur auf Werte zugreifen, die die Pinnwand ihnen gibt.
+- **Behoben – Mein Plan:** Wer bei der Anmeldung eine Essensfrage beantwortet hatte (z. B. Mittag am Abreisetag), sah im Plan nur diese Mahlzeit – die Mahlzeiten aus „Übernachtung mit Essen“ fehlten. Jetzt ergänzt die Frage den Plan: Ja nimmt die Mahlzeit dazu, Nein nimmt sie heraus.
+
+## 0.54.0 – Dezember 2026
+
+- **Raumübersicht** (Pinnwand › „Räume“, nur mit Tischliste): je Raum die Tische als Kacheln – grün frei, gelb Partie mit freien Plätzen, grau voll. Tag wählen und mit −30/+30 durch die Uhrzeit blättern; „Jetzt“ springt auf die aktuelle Zeit. Tische ohne festen Raum stehen gesammelt darunter, ohne Feld „Raum“ alle zusammen.
+- **Tischansicht:** Antippen einer Kachel – oder der Link `/c/<con>?tisch=…` – zeigt, was an diesem Tisch läuft und als Nächstes kommt, mit „Ansehen“ und „Tisch hier eröffnen“ (Tag, Uhrzeit, Raum und Tisch sind schon gewählt). Die Tisch-Links bleiben beim Umsortieren und Umbenennen gültig.
+- **Tischaufsteller** (Verwaltung › Aushang & Orga-Hinweise, nur mit Tischliste): je Tisch ein A6-Aufsteller zum Falten, zwei je A4-Blatt, mit Tischname, Raum, Con-Farben und QR-Code zur Tischansicht – alle Tische, alle eines Raums oder einzeln.
+- **Spielpartner finden** (neues Modul, an der Pinnwand „Runde suchen“): „Ich suche eine Runde“ mit Tag, von–bis, Dauer, Spielarten, Schwierigkeit, Regelerklärung und wie viele mitkommen. Die Pinnwand zeigt passende offene Tische (Regelerklärung und Schwierigkeit zuerst); der Eintrag endet von selbst oder sobald man in dieser Zeit mitspielt. Suchende stehen mit Anzeigenamen in der Liste „Suchen eine Runde“ – mit „Nachricht“ und, für passende eigene Tische, „Einladen“. Auf der eigenen Tischkarte steht „2 suchen eine Runde zu dieser Zeit“ mit „Einladen“ (Push und Direktnachricht, je Tisch und Person einmal). Neue Gäste sehen „Erste Con? Hier findest du eine Runde mit Regelerklärung“. Zwei neue, optionale Felder beim Tisch eröffnen (Verwaltung › Felder): **Schwierigkeit** und **Ich erkläre die Regeln**. Gelöscht wird alles mit „Pinnwand-Daten löschen“ (Migration 0046).
+- **Raum je Tisch:** Unter Spielräume & Tische › Tischliste bekommt jeder Tisch einen Raum (leer = jeder Raum). Beim Tisch eröffnen stehen nur die Tische des gewählten Raums zur Auswahl; umbenannte oder gelöschte Räume nehmen ihre Tische mit. Ist das Feld „Raum“ ausgeschaltet, gibt es keine Raumzuordnung. Bestehende Tische, an denen bisher nur in einem Raum gespielt wurde, kommen automatisch in diesen Raum (Migration 0045).
+- **Behoben:** Beim allerersten Besuch auf einem Gerät zeigte die Statistik bis zum Neuladen „Do–So“ statt der Con-Tage.
+- **Aushang** (Pinnwand nur für Angemeldete): Der Kasten „Einmal anmelden – angemeldet bleiben“ und „Keine Zugangs-Mail?“ fallen weg – der Aushang hängt auf der Con, die Anmeldung ist dann längst vorbei. So bleibt mehr Platz.
+
+## 0.53.0 – Dezember 2026
+
+- **Favoriten (Stern):** Neben jedem Spielnamen auf der Tischkarte steht ☆. Der Stern ist dasselbe wie „Will ich spielen“ – bringt niemand das Spiel mit, trägt er es als Wunschspiel ein (Modul „Wunschspiele“). Es gilt dieselbe Hürde wie bei „Will ich spielen“ (angemeldet und bezahlt).
+- **Benachrichtigungen nach Wahl** unter „Anmelden & Benachrichtigungen“ (bei eingeschaltetem Push), Standard aus:
+  - **Neuer Tisch** mit einem Favoriten (nur, wenn noch Plätze frei sind).
+  - **Platz frei** an einem Tisch mit Favorit – erst nachdem die Warteliste nachgerückt ist, also nur, wenn wirklich ein Platz frei ist.
+  - Je Person höchstens eine Favoriten-Nachricht je Spiel und Stunde; wer den Tisch eröffnet hat, dort sitzt oder wartet, bekommt keine.
+  - **Erinnerung** 30 oder 60 Minuten vor eigenen Partien (mitspielen oder Tisch eröffnet), zeitgenau. Verlegte Partien erinnern zur neuen Zeit; wer erst kurz vorher einsteigt, bekommt keine.
+  - Nachrücken, Mitteilungen der Orga, Essensabfragen und „Wunschspiel kommt mit“ kommen wie bisher immer.
+- **Offline:** Ohne Netz öffnet die Pinnwand weiter (als App oder im Browser, der sie schon einmal geladen hat). „Mein Plan“ und die Infos (Mitteilungen, Essen, Programm) zeigen den letzten Stand mit „Offline · Stand …“; Ändern ist gesperrt, mit Verbindung lädt alles sofort neu.
+  - Auf dem Gerät bleiben nur Plan und Infos, solange dort jemand angemeldet ist – gelöscht beim Abmelden und spätestens 14 Tage nach der Con. Die Verwaltung gibt es nie offline.
+- **Datenschutz-Vorlage** (deutsch und englisch) nennt Favoriten, Benachrichtigungs-Wahl und die Daten auf dem Gerät; die Datenauskunft nennt Benachrichtigungs-Wahl und Kalender-Abo.
+- **Datenbank:** neue Tabelle für Benachrichtigungen (Migration 0044).
+
+## 0.52.0 – Dezember 2026
+
+- **Programm:** Unter Pinnwand › **Programm** trägt die Orga Programmpunkte ein – Titel, Tag, von–bis (auch über Mitternacht), Raum und Hinweis. Sie stehen auf der Pinnwand in „Infos“, in „Mein Plan“ und im Kalender-Abo. Neue Cons aus einer Vorlage übernehmen sie mit verschobenen Tagen.
+- **Mein Plan** (Knopf neben „Meine“): eine Zeitleiste je Tag mit allem, was ansteht.
+  - Eigene Tische, Partien zum Mitspielen, Wartelistenplätze (markiert), Mahlzeiten aus Essensabfrage und Anmeldung (wenn im Essensplan eine Uhrzeit steht) und das Programm.
+  - Ganz oben „Als Nächstes“ mit Countdown; Partien antippen springt zum Tisch.
+  - Essen, Programm und Vergangenes lassen sich je Gerät ein- und ausblenden. Mehrere Personen auf einem Gerät: Umschalter je Person oder alle.
+  - **Eigene Termine** (z. B. Abreise) bleiben nur auf dem Gerät und gehen nie an den Server.
+- **Kalender-Abo:** „Kalender-Link erzeugen“ gibt jeder Person eine geheime Adresse; der Handy-Kalender holt Partien, Warteliste, Essen und Programm selbst und bleibt aktuell.
+  - „Neuen Link erzeugen“ macht den alten ungültig, „Abo beenden“ schaltet ihn ab. Gespeichert wird nur ein Prüfwert des Schlüssels.
+  - Das Abo endet mit der Person, wenn die Orga ihre PIN entfernt, mit „Pinnwand-Daten löschen“ und mit der Con; bei „Pinnwand nur für Angemeldete“ auch, wenn der Zugang endet (Storno, gelöschtes Konto). Abmelden auf dem Gerät beendet es nicht.
+  - iPhone/Mac: „Im Kalender öffnen“; sonst Link kopieren (Google Kalender: „Weitere Kalender“ › „Per URL“).
+- **Sprachknopf:** zeigt statt 🌐 und Sprachname die Flagge der aktiven Sprache (Deutschland bzw. diagonal geteilt USA/Großbritannien); Tippen schaltet um.
+- **Überschneidungen:** Der Schalter „Auch Essen und Programm prüfen“ warnt beim Mitspielen und Tisch eröffnen jetzt auch vor Programmpunkten.
+- **Datenschutz-Vorlage** (deutsch und englisch) nennt den Kalender-Schlüssel.
+- **Datenbank:** neue Tabellen für Programm und Kalender-Abos (Migration 0043).
+- **Demo:** vier Programmpunkte.
+
+## 0.51.0 – Dezember 2026
+
+- **Kennzahlen sichern:** Bevor „Anmeldedaten löschen“ oder „Pinnwand-Daten löschen“ läuft (von Hand oder per Zeitplan) und bevor eine Con gelöscht wird, sichert die App Zahlen für die Nachbetrachtung – auch per Knopf unter „Daten nach der Con“ (erst nach dem Ende).
+  - Anmeldung: Teilnehmende gesamt und je Tag, Übernachtung und Tagesgäste, Zimmerauslastung, Anmeldungen je Woche vor Beginn.
+  - Pinnwand (nur mit Modul Pinnwand und Tischen): Tische, davon mit Mitspielenden und voll, Plätze, verschiedene Spielende, Stoßzeiten (Plätze je Stunde), Räume in Stunden, gefragteste Spiele mit Partien, verschiedenen Spielenden und „Will ich spielen“, Wartelisten (eingetragen, nachgerückt, längste).
+  - Nur Zahlen, keine Namen oder IDs. 1 und 2 je Spiel, Tag, Woche oder Warteliste stehen als „< 3“.
+  - Jeder Teil wird nur gesichert, solange seine Daten noch da sind – ein späterer Knopfdruck überschreibt nichts mit leeren Zahlen.
+  - Klappt das Sichern nicht, wird trotzdem gelöscht (mit Eintrag im Protokoll) – die Kennzahlen sind freiwillig, das Löschen verspricht der Datenschutztext.
+  - **Startseite › Einstellungen › Kennzahlen:** alle gesicherten Zahlen, auch von gelöschten Cons – ansehen und einzeln löschen.
+- **Datenbank:** neue Tabelle für die Kennzahlen (Migration 0042).
+- **Demo:** Kennzahlen einer früheren Con.
+
+## 0.50.0 – Dezember 2026
+
+- **Überblick (Orga-Cockpit):** oben in der Verwaltung, Kacheln mit Zahl – antippen führt zum Bereich, Anmeldungen gleich gefiltert.
+  - Anmeldungen: zu entscheiden, zugesagt, Warteliste · noch nicht bezahlt mit Summe · ohne Zimmer und freie Betten · aktive Essensabfragen.
+  - Während der Con: Tische heute mit belegten Plätzen, wer noch nicht angekommen ist.
+  - **„Zu erledigen“:** die Punkte der Vorabprüfung, dazu „Anmeldung noch nicht geöffnet“, ausstehende Zugangsmails, nicht zugestellte Rundmails; nach der Con für Admins offene Löschschritte. Punkte zum E-Mail-Versand und zu den Löschfristen sehen nur Admins.
+  - Nur was die eingeschalteten Module liefern.
+- **Con-Vorlagen:**
+  - **Termine verschieben statt leeren:** Anmeldung offen von–bis, Ändern bis, kostenlos stornieren bis, „Für alle offen ab“, „Tische ab“, Essensplan je Tag, Essensabfragen mit Schluss-Zeiten – alles um den Abstand der ersten Tage, auch über Sommer-/Winterzeit hinweg. Eine **Vorschau** zeigt jeden verschobenen Termin vor dem Anlegen; Tage außerhalb der neuen Con fallen weg (mit Hinweis).
+  - **Mehr übernehmen:** Essensplan mit Zeiten, Gerichten und Kochen, Essensabfragen (auf der Pinnwand zunächst ausgeschaltet), Ansprechpersonen für den Aushang, Fahrplan fürs automatische Löschen.
+  - **„Als Vorlage sichern“** (Verwaltung › Con › Zeitraum, nur Admins): Einstellungen ohne Personen als eigene Vorlage – bleibt, auch wenn die Con gelöscht wird. „Neue Con“ zeigt Cons und gesicherte Vorlagen getrennt, Vorlagen lassen sich dort löschen.
+  - Nie dabei: Anmeldungen, Personen, PINs, Mails, Nachrichten (Test prüft jede Tabelle).
+- **Aushang:** Die Ansprechpersonen für die Fußzeile werden jetzt gespeichert.
+- **Handy:** In der Verwaltung bricht die Kopfzeile um, damit der Con-Name neben den Knöpfen Platz hat.
+- **Demo:** eine gesicherte Vorlage aus der Demo-Con (der nächtliche Reset räumt Vorlagen von Besuchern weg) und Ansprechpersonen für den Aushang.
+
+## 0.49.1 – Dezember 2026
+
+- **Englische Datenschutz-Vorlage:** [docs/Privacy-Template.md](docs/Privacy-Template.md) ist eine Übersetzung der [deutschen Vorlage](docs/Datenschutz-Vorlage.md) mit denselben Platzhaltern (auch den Löschfristen). Bei Abweichungen gilt die deutsche Fassung; dafür gibt es am Ende einen optionalen Satz in [eckigen Klammern]. **„Datenschutz-Vorlage einfügen“** nimmt die Fassung in der Sprache der Oberfläche, ebenso der Link „Vorlage mit Erklärungen“.
+
+## 0.49.0 – Dezember 2026
+
+- **Vorabprüfung:** Vor „Veröffentlichen“ (Startseite) und beim Speichern mit „Anmeldung ist offen“ zeigt ein Dialog, was noch fehlt oder nicht zusammenpasst – jeweils mit Link zur Einstellung. **Kritische** Punkte (z. B. kein E-Mail-Versand, kein Datenschutztext oder noch [offene Stellen] darin, keine Kontaktadresse, Preise ohne Zahlungstext, leere Platzhalter, Pinnwand nur für Angemeldete bei geschlossener Anmeldung) muss man ankreuzen; Abbrechen speichert nichts. **Empfehlungen:** Anmeldeschluss fehlt oder liegt nach Con-Beginn, „Ändern bis“ nach dem Anmeldeschluss, Zimmerart ohne Zimmer, Essensplan mit Tagen außerhalb der Con, automatisches Löschen aus. Ist die Anmeldung noch zu, sind die Punkte zur Anmeldung nur Empfehlungen. Jederzeit: Anmeldung einrichten › Anmeldung › **„Vorab prüfen“**.
+- **Löschfristen im Datenschutztext:** neue Platzhalter **{Löschung sensible Daten}**, **{Löschung Nachrichten}**, **{Löschung Anmeldedaten}** und **{Löschung Pinnwand}** – die App setzt den Termin aus dem automatischen Löschen ein, z. B. „3 Tage nach der Con (am 1. Dezember 2027)“. Die [Datenschutz-Vorlage](docs/Datenschutz-Vorlage.md) nutzt sie. Ältere Texte aus der Vorlage: Unter Texte erscheint **„Fristen automatisch einsetzen?“** mit einem Knopf (nur für Schritte mit Automatik). Ist ein Schritt nicht automatisch, bleibt der Platzhalter leer und Verwaltung und Vorabprüfung weisen darauf hin.
+- **Überschneidungen auf der Pinnwand:** gerechnet mit Beginn und Dauer der Tische (auch über Mitternacht) statt pauschal zwei Stunden; Dauerspiele und Essensabfragen zählen nicht.
+  - Spielst du zur selben Zeit schon: Hinweis mit Spiel und Uhrzeit, der Knopf heißt **„Trotzdem mitspielen“** (keine Sperre).
+  - Stehst du zur selben Zeit auf einer Warteliste: ein leiserer Hinweis.
+  - Essenszeiten aus den Infos zählen auch – abschaltbar unter „Dieses Gerät“ › **„Auch Essenszeiten prüfen“**.
+- **Englisch:** Platzhalter in Textfeldern, DU/GASTGEBER-Schilder, doppelter Punkt nach abgekürzten Namen am Satzende und weitere Kleinigkeiten.
+- **Demo:** Essenszeiten, ein Fahrplan fürs automatische Löschen und ein kurzer Datenschutztext mit den neuen Platzhaltern.
+
+## 0.48.0 – Dezember 2026
+
+- **Englische Oberfläche (English interface):** Alle Seiten gibt es auf Deutsch und Englisch – Startseite, Einstellungen, Verwaltung, Anmeldung, Pinnwand, Druckfenster (Teilnehmerliste, Namensschilder, Küche, Einkaufsliste, Aushang), Fehlermeldungen und Push-Nachrichten.
+  - **Sprache für alle:** Startseite › ⚙️ Einstellungen › **„Sprache · Language“** (nur Admins). Teilnehmende bekommen diese Sprache voreingestellt.
+  - **Jede Person für sich:** Der Sprachknopf oben (🌐 mit „English“ bzw. „Deutsch“) schaltet um – verständlich, ohne die andere Sprache zu können. Die Wahl gilt auf diesem Gerät.
+  - **Mails:** Was die Orga oder der Zeitplan verschickt (Zusage, Warteliste, Zugang, Einladungen, Erinnerungen, Rundmail, Datenauskunft), geht in der Sprache für alle raus. Was jemand selbst auslöst (Anmeldebestätigung, Link neu schicken, Stornieren, PIN oder Passwort vergessen), kommt in der Sprache, die die Person gewählt hat. Eigene Texte der Orga (Infotext, Zahlungsinfo, Textbausteine, Rundmail) bleiben genau so, wie sie geschrieben sind.
+  - Platzhalter wie {Con-Datum}, {Preise} oder {Zahlung} setzen Datum, Beträge und Sätze in der Sprache für alle ein (z. B. „Sat 12/12, 15:00“, „€25.00“).
+  - Nicht übersetzt: Inhalte der Orga (Con-Name, Infos, Räume, Tische), die Rezeptvorlagen und die Datenschutz-Vorlage.
+  - Für Entwickler: Wörterbuch `src/i18n/en.json`, `npm run check:js` meldet neue deutsche Texte ohne Übersetzung.
+- **Englische Anleitungen:** [Guide for organisers](docs/Guide-Organisers.pdf) und [Guide for admins](docs/Guide-Admins.pdf); die README hat unten einen englischen Teil (Link ganz oben).
+- **Pinnwand:** Stundengruppen heißen „ab 15:00 Uhr“ statt „15:00 Uhr“, damit man sie nicht als Startzeit liest.
+- **Tisch eröffnen:** Die Zurück-Taste von Browser oder Handy schließt das Formular, statt die Pinnwand zu verlassen. Spiel, Hinweise und Felder bleiben als Entwurf, bis der Tisch eröffnet ist.
+- **Demo:** Die Demo-Leiste baut sich nach An- und Abmelden ohne Neuladen neu auf.
+
+## 0.47.0 – Dezember 2026
+
+- **Daten nach der Con automatisch löschen:** Im Fahrplan hat jeder der vier Schritte (sensible Daten, private Nachrichten, Anmeldedaten, Pinnwand-Daten) eine Auswahl **„Automatisch nach X Tagen“** (1, 3, 7, 14, 30, 60, 90, 180 oder 365 Tage nach dem Ende der Con).
+  - Einschalten wird doppelt bestätigt: erst ein Dialog mit Termin und dem, was gelöscht wird, dann LÖSCHEN eintippen. Ausschalten geht ohne Nachfrage.
+  - Der Fahrplan und die Karte des Schritts zeigen, wann gelöscht wird. Der Zeitplan prüft alle 20 Minuten, jeder Schritt läuft höchstens einmal und steht als „System“ im Protokoll.
+  - Nur Admins; in der Demo nur der echte Admin. Eine neue Con aus einer Vorlage übernimmt die Automatik nicht.
+
+## 0.46.0 – Dezember 2026
+
+Übersichtlicher: weniger Text auf einmal, klarere Wege.
+
+- **Einstellungen der Con-Verwaltung als eigene Seite** (Startseite › **⚙️ Einstellungen**): Name & Farbschema, E-Mail-Versand, Archiv, dein Admin-Zugang, Admins, Teilnehmer-Konten und das Protokoll über alle Cons. Das gilt alles für die ganze Instanz.
+  - In der Verwaltung einer Con stehen unter **Admin** nur noch Orga-Links, „Daten nach der Con“ und das Protokoll dieser Con. Alte Lesezeichen auf Admin-Zugang, Admins und Teilnehmer-Konten leiten weiter.
+  - Die Startseite zeigt nur noch die Cons. Fehlt der E-Mail-Versand, steht dort ein kurzer Hinweis mit „Einrichten“.
+- **Neue Gruppe „Essen“ in der Verwaltung:** Essensplan, Essensabfragen, Küche, Kochen & Einkaufen und Rezeptsammlung stehen zusammen. „Teilnehmende“ beginnt mit den Anmeldungen.
+- **Kürzere Erklärungen:** Schalter zeigen nur die Wirkung der aktuellen Stellung, die andere klappt mit „Und bei Aus?“ bzw. „Und bei An?“ auf. Lange Hilfetexte zeigen den ersten Satz und „mehr“. Texte mit Warnungen bleiben ganz sichtbar.
+- **Essensplan** beginnt mit den Mahlzeiten. Allergien und vegetarisch/vegan stehen dort nur noch als eine Zeile, die Listen mit Namen in der Küche.
+- **Anmeldungen:** Die Knöpfe „Zusage + Zahlungsaufforderung“ und „Warteliste“ erscheinen erst, wenn etwas angehakt ist.
+- **Startseite:** Je Con nur noch „Verwaltung“ und ein Menü **„⋯“** (Entwurf, Archivieren, Löschen …). Leere Bereiche bleiben weg.
+- **Pinnwand:**
+  - Die Admin-Leiste heißt jetzt **„⚙️ Verwaltung“** und passt am Handy in eine Zeile.
+  - „Meine“ steht am Handy nur noch unten in der Leiste.
+  - „Schon dabei? Anmelden“ ist kürzer und erscheint nicht im Admin-Modus.
+  - Ohne eingetragene Essenszeiten steht unter Infos eine Zeile statt lauter „noch offen“.
+- **Spiele:** „+ Spiel eintragen“ öffnet das Formular erst bei Bedarf, die Liste steht oben. Jede Karte nennt den Namen nur einmal; wer was mitbringt, zeigt sie aufgeklappt. Die Reiter passen in eine Zeile.
+- **Anmeldeseite kürzer:** Den Benutzernamen wählt man erst beim Passwort-Festlegen. Die Frage nach dem Rauchen erklärt sich in einem Satz.
+
+## 0.45.1 – Dezember 2026
+
+- **Teilnehmende › Anmeldungen aufgeräumt:**
+  - Oben steht ein **Überblick** nur mit Zahlen (Personen): Zugesagt, Übernachtung samt Geschlecht und Rauchern, Nächte, Tagesgäste, Essen und Bezahlt.
+  - Darunter **„Liste filtern“** in drei Zeilen: **Stand** (Zu entscheiden, Zugesagt, Warteliste …), **Zu erledigen** (Nicht bezahlt, Ohne Zimmer, Rückzahlung offen) und **Wer** (Übernachtung, Tagesgäste, Mit Essen, Helfer, Allergie).
+  - Jeder Filter zeigt, wie viele Anmeldungen er trifft, und gibt es nur noch einmal. Bisher filterten drei Kacheln auf dasselbe und leuchteten zusammen auf.
+  - Auf dem Handy ragt die Seite nicht mehr über den Rand.
+- **Klarere Bezeichnungen für die Orga:** „Eingegangen“ heißt jetzt **„Zu entscheiden“** (noch keine Zusage oder Warteliste), „Angemeldet“ heißt **„Zugesagt“**. Das gilt in der Liste, den Filtern, den Rundmail-Empfängern, der CSV und der Anleitung. Teilnehmende sehen weiter „Eingegangen“ bzw. „Angemeldet“.
+
+## 0.45.0 – Dezember 2026
+
+**Datenbank-Migration 0041** (wird beim Update von selbst angewendet).
+
+- **Demo-Modus für eine eigene Demo-Instanz** (Anleitung: [docs/Demo.md](docs/Demo.md)). Ist auf einer Instanz das Cloudflare-Secret `DEMO_MODE` gesetzt, dann:
+  - Besucher melden sich mit **„Als Demo-Admin ausprobieren“** ohne Passwort als Admin an.
+  - Alles, was die Demo kaputt machen könnte, dürfen nur echte Admins: Cons löschen, archivieren oder veröffentlichen, Admins, Passwörter, Name, Farbschema, E-Mail-Versand, Orga-Links und Module.
+  - Mails gehen nicht raus, sondern landen im **Demo-Postausgang**.
+  - Nach „Demo-Daten anlegen“ entsteht jede Nacht eine frische, gerade laufende Demo-Con mit Anmeldungen, Zimmern, Spieltischen, Spielen und Flohmarkt. Der Orga-Link bleibt dabei immer gleich.
+  - Eigenes **Demo-Logo** (mit „DEMO“-Band) und Demo-Symbol (mit gelbem Reagenzglas) für Startseite, Favicon, App und Cons.
+  - Ohne das Secret ändert sich nichts.
+- **Teilnehmende › Zimmerplan:** In der Zimmerauswahl heißt „über Belegung“ jetzt „Normalbelegung voll, Zusatzbett“ – das Zimmer ist nach der normalen Bettenzahl voll, nimmt aber noch Personen auf Zusatzbetten auf.
+
 ## 0.44.0 – Dezember 2026
 
 **Datenbank-Migration 0040** (wird beim Update von selbst angewendet).

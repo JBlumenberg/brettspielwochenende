@@ -1,12 +1,14 @@
 # Datenschutzhinweise – Vorlage für die Anmeldung
 
+> 🇬🇧 English version: [Privacy-Template.md](Privacy-Template.md) (Übersetzung; bei Abweichungen gilt diese deutsche Fassung).
+
 **So benutzt ihr diese Vorlage**
 
 1. Alles in [eckigen Klammern] ausfüllen oder streichen.
 2. Am einfachsten in der Verwaltung unter **Anmeldung einrichten › Texte › Datenschutz** auf **„Datenschutz-Vorlage einfügen“** tippen (ab Version 0.41.0): Die App setzt den Text ab „Datenschutzhinweise zur Anmeldung“ ohne Formatierungszeichen ins Feld und zeigt an, wie viele Stellen in [eckigen Klammern] noch offen sind. Oder den Text hier kopieren und dort einfügen. Er erscheint auf der Anmeldeseite zum Aufklappen; die Teilnehmenden bestätigen ihn mit dem Häkchen.
 3. Was in {geschweiften Klammern} steht, sind **Platzhalter** (ab Version 0.40.0 der Con-Verwaltung): Die App setzt sie beim Anzeigen selbst ein – {Con} den Namen der Con, {Con-Datum} den Zeitraum, {Anmeldelink} und {Pinnwand} die Adressen. Diese Stellen also **nicht** ausfüllen. Weil der Text mit „Neue Con aus Vorlage“ ins nächste Jahr übernommen wird, passt er dann von selbst. Unter **Texte › Vorschau** seht ihr, wie er bei den Teilnehmenden ankommt. Alle Platzhalter stehen dort über den Textfeldern.
 
-Die Vorlage beschreibt genau, was die Con-Verwaltung speichert und an wen etwas geht (Stand der App: Dezember 2026). Das Löschen nach der Con erledigt der Admin unter **Verwaltung › Admin › Daten nach der Con** in vier Schritten: **sensible Daten** (direkt nach der Con), **private Nachrichten**, **Anmeldedaten** (nach der Abrechnung; Name und E-Mail bleiben nur bei Einladungs-Einwilligung) und **Pinnwand-Daten**. Die Fristen unten in [eckigen Klammern] sollten zu dem passen, was ihr dort tatsächlich löscht. Sie ist **keine Rechtsberatung**. Wer als Verein oder mit vielen Teilnehmenden arbeitet, lässt sie am besten einmal von einer fachkundigen Person prüfen, zum Beispiel vom Datenschutzbeauftragten des Dachverbands.
+Die Vorlage beschreibt genau, was die Con-Verwaltung speichert und an wen etwas geht (Stand der App: Dezember 2026). Das Löschen nach der Con erledigt der Admin unter **Verwaltung › Admin › Daten nach der Con** in vier Schritten: **sensible Daten** (direkt nach der Con), **private Nachrichten**, **Anmeldedaten** (nach der Abrechnung; Name und E-Mail bleiben nur bei Einladungs-Einwilligung) und **Pinnwand-Daten**. Die Löschfristen stehen als Platzhalter im Text ({Löschung sensible Daten}, {Löschung Nachrichten}, {Löschung Anmeldedaten}, {Löschung Pinnwand}): Ist dort für einen Schritt **automatisches Löschen** eingeschaltet, setzt die App den echten Termin ein, z. B. „3 Tage nach der Con (am 1. Dezember 2027)“ – ändert ihr den Fahrplan, ändert sich der Text mit. Löscht ihr einen Schritt lieber von Hand, ersetzt den Platzhalter durch eure Frist, z. B. „spätestens 3 Monate nach der Con“; die Verwaltung weist auf leere Platzhalter hin. Sie ist **keine Rechtsberatung**. Wer als Verein oder mit vielen Teilnehmenden arbeitet, lässt sie am besten einmal von einer fachkundigen Person prüfen, zum Beispiel vom Datenschutzbeauftragten des Dachverbands.
 
 ---
 
@@ -40,7 +42,11 @@ Wir organisieren mit dieser App die {Con} ({Con-Datum}) in [Ort]: deine Anmeldun
 - dein Vor- und Nachname (damit dich die Pinnwand wiedererkennt) und freiwillig ein Nickname; angezeigt werden nur dein Vorname mit den ersten Buchstaben des Nachnamens (z. B. „Anna Al.“) und der Nickname. [Falls ihr „nur Nicknamen“ eingestellt habt: Auf der Pinnwand gibst du nur einen Nickname an; Vor- und Nachname werden dort nicht abgefragt.]
 - ohne Konto eine 4-stellige PIN (nur verschlüsselt gespeichert) und freiwillig eine E-Mail-Adresse für „PIN vergessen“
 - an welchen Spieltischen du teilnimmst oder auf der Warteliste stehst, Tische, die du eröffnest, deine Kommentare und Nachrichten im Tisch-Chat, Flohmarkt und Direktnachrichten, mitgebrachte Spiele, Spiele, die du dir wünschst oder bei denen du „will ich auch“ angibst, Antworten auf Essensabfragen [bei Selbstversorger-Cons: ob du mitkochst und was bzw. was du mitbestellst]
-- wenn du Benachrichtigungen einschaltest: eine technische Adresse deines Browsers für Push-Nachrichten
+- wenn du Benachrichtigungen einschaltest: eine technische Adresse deines Browsers für Push-Nachrichten und, was du zusätzlich bekommen willst (Favoriten, Erinnerung vor deinen Partien)
+- wenn du Spiele mit dem Stern merkst: welche Spiele du spielen willst (wie „Will ich spielen“)
+- wenn du „Ich suche eine Runde“ nutzt: wann du Zeit hast und was du gern spielen würdest – alle auf der Pinnwand sehen das mit deinem Anzeigenamen; der Eintrag endet von selbst
+- wenn du deinen Plan als Kalender abonnierst: einen geheimen Schlüssel für den Kalender-Link (nur als Prüfwert gespeichert). Eigene Termine in „Mein Plan“ bleiben nur auf deinem Gerät.
+- auf deinem Gerät (für unterwegs ohne Netz): dein Plan und die Infos der Pinnwand, solange du angemeldet bist – gelöscht beim Abmelden und spätestens 14 Tage nach der Con
 
 **Technisch:**
 - Nach falschen PIN- oder Passworteingaben speichern wir kurzzeitig deine IP-Adresse, um weitere Versuche zu sperren (Schutz vor Missbrauch). Diese Einträge löschen wir spätestens 24 Stunden nach Ablauf der Sperre.
@@ -73,13 +79,13 @@ Darüber hinaus geben wir deine Daten nicht weiter und verkaufen sie nicht.
 
 ### Wie lange wir speichern
 
-- **Sensible Angaben** – Allergien und Unverträglichkeiten, Ernährungsform, Rauchen, Hinweise aus Essensabfragen, deine Bemerkung an die Orga, Geschlecht, „unter 18“ mit Aufsichtsperson, Zimmerwunsch und [falls ihr Tarife anbietet:] der gewählte Tarif – löschen wir [kurz, spätestens 2 Wochen] nach der Con, die am {Enddatum} endet; danach braucht sie niemand mehr.
-- **Private Nachrichten** auf der Pinnwand (Tisch-Chat, Direktnachrichten, Flohmarkt-Nachrichten) und Push-Abos löschen wir [spätestens 2 Wochen] nach der Con.
-- **Die übrigen Anmeldedaten** löschen wir spätestens [3] Monate nach der Con.
+- **Sensible Angaben** – Allergien und Unverträglichkeiten, Ernährungsform, Rauchen, Hinweise aus Essensabfragen, deine Bemerkung an die Orga, Geschlecht, „unter 18“ mit Aufsichtsperson, Zimmerwunsch und [falls ihr Tarife anbietet:] der gewählte Tarif – löschen wir {Löschung sensible Daten}; die Con endet am {Enddatum}, danach braucht sie niemand mehr.
+- **Private Nachrichten** auf der Pinnwand (Tisch-Chat, Direktnachrichten, Flohmarkt-Nachrichten) und Push-Abos löschen wir {Löschung Nachrichten}.
+- **Die übrigen Anmeldedaten** löschen wir {Löschung Anmeldedaten}.
 - **Zahlungsunterlagen** (Name, Betrag, Verwendungszweck, Zahlungsdatum) bewahren wir auf, solange das Gesetz es verlangt [z. B. bis zu 10 Jahre nach § 147 AO – nur falls für euch zutreffend].
 - **Für Einladungen** behalten wir deinen Namen und deine E-Mail-Adresse, wenn du eingewilligt hast, bis du die Einwilligung widerrufst – auch dann, wenn die Con selbst gelöscht wird.
-- **Pinnwand-Daten** sind eine Woche nach der Con nur noch für den Admin sichtbar (Archiv) und werden spätestens [3] Monate nach der Con gelöscht. [Falls „Archivierte Cons automatisch löschen“ eingeschaltet ist: Die ganze Con mit allen Daten wird 3 Monate nach dem Archivieren automatisch gelöscht.]
-- **Dein Pinnwand-Konto** bleibt für künftige Cons bestehen, bis du es löschst (auf der Pinnwand unter „Anmelden & Benachrichtigungen“ › „Konto löschen“) oder uns bittest, es zu löschen. So musst du dich nicht jedes Jahr neu einrichten. [Optional, falls ihr das von Hand unter Verwaltung › Admin › Teilnehmer-Konten erledigt: Konten, die 3 Jahre nicht benutzt wurden, löschen wir.]
+- **Pinnwand-Daten** sind eine Woche nach der Con nur noch für den Admin sichtbar (Archiv) und werden {Löschung Pinnwand} gelöscht. [Falls „Archivierte Cons automatisch löschen“ eingeschaltet ist: Die ganze Con mit allen Daten wird 3 Monate nach dem Archivieren automatisch gelöscht.]
+- **Dein Pinnwand-Konto** bleibt für künftige Cons bestehen, bis du es löschst (auf der Pinnwand unter „Anmelden & Benachrichtigungen“ › „Konto löschen“) oder uns bittest, es zu löschen. So musst du dich nicht jedes Jahr neu einrichten. [Optional, falls ihr das von Hand unter Startseite › Einstellungen › Teilnehmer-Konten erledigt: Konten, die 3 Jahre nicht benutzt wurden, löschen wir.]
 - **Protokoll der Orga:** Änderungen, die die Orga an deiner Anmeldung vornimmt (z. B. „bezahlt“, „storniert“, Zimmer), stehen mit deinem Namen und deiner Anmeldenummer in einem Protokoll, das nur Admins sehen – damit nachvollziehbar ist, wer was geändert hat (berechtigtes Interesse, Art. 6 Abs. 1 lit. f DSGVO). Die Einträge werden nach [12] Monaten automatisch gelöscht.
 - **Sperr-Einträge mit IP-Adresse:** spätestens 24 Stunden nach Ablauf der Sperre.
 

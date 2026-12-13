@@ -127,7 +127,7 @@
   const whereOf = t => [t.raum ? roomLabel(t.raum) : '', t.tisch ? spotLabel(t.tisch) : '', ...EXTRAS.map(k => t[k] ? ((FIELDS[k] || OFF).label ? FIELDS[k].label + ' ' : '') + t[k] : '')].filter(Boolean).join(' · ');
   function applyFields(f){
     if (f && typeof f === 'object') FIELDS = { ...FIELDS, ...f };
-    $('raum-f').hidden = !FIELDS.room; $('tisch-f').hidden = !FIELDS.spot; $('beschreibung-f').hidden = !FIELDS.description; syncMulti();
+    $('raum-f').hidden = !FIELDS.room; $('tisch-f').hidden = !FIELDS.spot; syncRoomsChip(); $('level-f').hidden = !FIELDS.level; $('explains-f').hidden = !FIELDS.explains; $('beschreibung-f').hidden = !FIELDS.description; syncMulti();
     EXTRAS.forEach(k => { const x = FIELDS[k] || OFF; $(k + '-f').hidden = !x.on; $(k + '-l').textContent = x.label || 'Feld'; $(k + '-opt').hidden = !!x.required; });
   }
   let conOver = false, eventInfo = null, statsAutoOpened = false;
@@ -145,12 +145,50 @@
   function durTxt(min){ min = Number(min) || 120; if (min >= 300) return '5+ Std.'; const h = Math.floor(min/60), half = min % 60 ? '½' : ''; return (h ? h + half : half) + ' Std.'; }
   const endOf = t => Number(t.endMs) || t.startMs + (Number(t.dauerMin) || 120) * 60000;
   const isOver = t => endOf(t) <= Date.now() ? 1 : 0; // beendete Partien stehen am Ende des Tages unter „Vorbei“
+  /* ---------- Zeitkonflikte: echte Zeitspannen (Beginn + Dauer, auch über Mitternacht); Dauerspiele und Essensabfragen zählen nicht ---------- */
+  const overlap = (a0, a1, b0, b1) => a0 < b1 && b0 < a1;
+  const KEY_CLASH_MEALS = KP + 'clashMeals';
+  const mealClashOn = () => ls.get(KEY_CLASH_MEALS) !== '0';
+  /** Eingetragene Essenszeiten („12:30“, „12:30–13:30 Uhr“) als Zeitspannen; ohne Ende eine Stunde. */
+  function mealSpans(){
+    const out = [];
+    CON_DAYS.forEach(d => {
+      if (!d.date) return;
+      const vals = (INFOS.essen || {})[d.date] || {};
+      MEALS.forEach(([k, label]) => {
+        if (INFOS.plan && !(INFOS.plan[d.date] || []).includes(k)) return;
+        const m = String(vals[k] || '').match(/(\d{1,2})[:.](\d{2})(?:\s*(?:–|-|bis)\s*(\d{1,2})[:.](\d{2}))?/);
+        if (!m) return;
+        const s = berlinMs(d.date, m[1].padStart(2, '0') + ':' + m[2]), e = m[3] ? berlinMs(d.date, m[3].padStart(2, '0') + ':' + m[4]) : 0;
+        out.push({label, s, e: e > s ? e : s + 60 * 60000});
+      });
+    });
+    return out;
+  }
+  /** Was überschneidet sich mit [s, e)? hard: eigene Plätze · soft: eigene Wartelistenplätze · meals: Essenszeiten (Schalter im Gerät). */
+  function clashesAt(s, e, exceptId){
+    const other = tables.filter(x => x.id !== exceptId && !x.dauer && !x.mittag && overlap(s, e, x.startMs, endOf(x)));
+    return {
+      hard: other.filter(x => x.teilnehmer.some(p => p.me)),
+      soft: other.filter(x => !x.teilnehmer.some(p => p.me) && (x.warteliste || []).some(p => p.me)),
+      meals: mealClashOn() ? [...mealSpans(), ...((INFOS && INFOS.programm) || []).map(p => ({label: p.title, s: p.startMs, e: p.endMs}))].filter(m => overlap(s, e, m.s, m.e)) : [],
+    };
+  }
+  function clashText(c){
+    return [
+      ...c.hard.map(x => 'Zu der Zeit spielst du schon „' + x.spiel + '“ (' + x.uhrzeit + '–' + fmtClock(endOf(x)) + ' Uhr).'),
+      ...c.soft.map(x => 'Du stehst um ' + x.uhrzeit + ' Uhr auf der Warteliste bei „' + x.spiel + '“.'),
+      ...c.meals.map(m => 'Um ' + fmtClock(m.s) + ' Uhr ist ' + m.label + '.'),
+    ].join('\n');
+  }
+  /** Inhalte von Menschen (Spielname, Hinweise, Kommentare, Mitteilungen) nie automatisch übersetzen. */
+  const noTr = n => { n.setAttribute('translate', 'no'); return n; };
   function fmtDur(m){ if (m < 1) return 'gerade eben'; if (m < 60) return m+' Min.'; const h = Math.floor(m/60), r = m%60; return h+' Std.'+(r ? ' '+r+' Min.' : ''); }
 
   function activityText(e){
     const dt = new Date(Number(e.atMs));
-    const day = dt.toLocaleDateString('de-DE', {timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric'});
-    const time = dt.toLocaleTimeString('de-DE', {timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'});
+    const day = dt.toLocaleDateString((window.CV?.locale || 'de-DE'), {timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric'});
+    const time = dt.toLocaleTimeString((window.CV?.locale || 'de-DE'), {timeZone:'Europe/Berlin',hour:'2-digit',minute:'2-digit'});
     const when = ' am ' + day + ' um ' + time + ' Uhr';
     if (e.action === 'nachgerueckt') return e.name + ' ist' + when + ' von der Warteliste nachgerückt.';
     if (e.action === 'uebernommen') return e.name + ' hat den Eintrag' + when + ' auf das eigene Handy übernommen.';
@@ -261,7 +299,14 @@
   }
 
   /* ---------- Deine nächste Partie ---------- */
-  function renderNextUp(){ renderNextUpInner(); renderMsgHint(); renderPushHint(); renderMealHint(); }
+  function renderNextUp(){ renderNextUpInner(); renderMsgHint(); renderPushHint(); renderMealHint(); renderSeekHint(); }
+  function renderSeekHint(){
+    const old = $('seek-hint'); if (old) old.remove();
+    if (!loaded) return;
+    const row = modCall('spielpartner', 'hint'); // Modul „Spielpartner“: „Erste Con? Hier findest du eine Runde …“
+    if (!row) return;
+    row.id = 'seek-hint'; const box = $('next-up'); box.hidden = false; box.append(row);
+  }
   function renderMealHint(){
     const old = $('meal-hint'); if (old) old.remove();
     if (!loaded) return;
@@ -318,6 +363,64 @@
     const yes = await confirmDialog('Benachrichtigungen einschalten?', why + (iosTab ? '\n\nAuf dem iPhone geht das nur in der App auf dem Home-Bildschirm.' : '') + '\n\nÄndern kannst du das jederzeit unter „Anmelden & Benachrichtigungen“.', iosTab ? 'Zeig mir, wie' : 'Einschalten', false, 'Nicht jetzt');
     if (yes) enablePush(); else if (!iosTab) { ls.set(KEY_PUSH, 'off'); renderPushHint(); }
   }
+  /* ---------- Favoriten: Stern am Spielnamen (= „Will ich spielen“ bzw. Wunschspiel), Modul „Mitgebrachte Spiele“ ---------- */
+  let favs = null, favLoading = null, favWho = '';
+  const favsOn = () => modOn('spiele') && backend.myPeople().length > 0;
+  async function loadFavs(force){
+    const who = backend.myPeople().map(p => p.id).sort().join(',');
+    if (!favsOn()) { favs = null; favWho = ''; return false; }
+    if (favs && !force && who === favWho) return false;
+    if (!favLoading) favLoading = backend.myGameInterest().then(m => { favs = m; favWho = who; }).catch(() => {}).finally(() => { favLoading = null; });
+    await favLoading; return true;
+  }
+  window.addEventListener('cv-favs', () => { loadFavs(true).then(ch => { if (ch && !anyOpen()) render(); }); });
+  function favStar(title){
+    const k = gameKey(title), on = !!(favs && favs.keys.has(k));
+    const b = el('button', 'fav-star'); b.type = 'button'; b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', (on ? 'Nicht mehr merken: ' : 'Als Favorit merken: ') + title); b.title = on ? 'Favorit – nicht mehr merken' : 'Als Favorit merken';
+    b.textContent = on ? '★' : '☆';
+    b.addEventListener('click', async e => {
+      e.stopPropagation();
+      if (!favs) await loadFavs(true);
+      if (!favs || !favs.allowed) { toast(favs ? favs.why : 'Bitte zuerst mit Name und PIN anmelden.', true, 8000); return; }
+      b.disabled = true;
+      try {
+        const r = await backend.setFavorite(favs.personId, title, !on);
+        if (r.on) favs.keys.add(k); else favs.keys.delete(k);
+        const first = r.on && !ls.get(KP + 'favHint'); if (first) ls.set(KP + 'favHint', '1');
+        if (!r.on) toast('Nicht mehr gemerkt.');
+        else if (first) toast(r.wished ? '⭐ Gemerkt – und als Wunschspiel eingetragen. Benachrichtigungen dazu unter „Anmelden & Benachrichtigungen“.' : '⭐ Gemerkt. Benachrichtigungen dazu unter „Anmelden & Benachrichtigungen“.', false, 8000);
+        else toast(r.wished ? '⭐ Gemerkt – und als Wunschspiel eingetragen.' : '⭐ Gemerkt.');
+        render();
+      } catch (err) { toast(err.message, true, 7000); b.disabled = false; }
+    });
+    return b;
+  }
+
+  /* Was soll außerdem kommen? Favoriten (neuer Tisch, Platz frei) und Erinnerung vor eigenen Partien – Standard aus. */
+  async function renderPushPrefs(on){
+    let box = $('push-prefs');
+    if (!box) { box = el('div', 'np-box'); box.id = 'push-prefs'; $('push-actions').after(box); }
+    box.replaceChildren(); if (!on) return;
+    let p; try { p = await backend.notifyPrefs(); } catch (_) { return; }
+    const save = async ch => {
+      Object.assign(p, ch);
+      try { await backend.setNotifyPrefs({ favNew: p.favNew, favFree: p.favFree, remindMin: p.remindMin }); toast('Gespeichert.'); }
+      catch (e) { toast(e.message, true); }
+    };
+    box.append(el('p', 'np-h', 'Außerdem benachrichtigen:'));
+    const chk = (key, label) => {
+      const l = el('label', 'np-row'), c = el('input'); c.type = 'checkbox'; c.checked = !!p[key];
+      c.addEventListener('change', () => save({ [key]: c.checked })); l.append(c, el('span', null, label)); box.append(l);
+    };
+    if (p.favorites) { chk('favNew', 'Neuer Tisch mit einem meiner Favoriten ★'); chk('favFree', 'Platz frei an einem Tisch mit Favorit'); }
+    const row = el('label', 'np-row np-sel'), s = el('select');
+    [['0', 'Keine Erinnerung'], ['30', '30 Minuten vor eigenen Partien'], ['60', '60 Minuten vor eigenen Partien']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; s.append(o); });
+    s.value = String(p.remindMin || 0); s.addEventListener('change', () => save({ remindMin: Number(s.value) }));
+    row.append(el('span', null, 'Erinnerung'), s); box.append(row);
+    box.append(el('p', 'help', 'Gilt für alle, die auf diesem Gerät angemeldet sind. Nachrücken, Mitteilungen der Orga und Essensabfragen kommen immer.'));
+  }
+
   /* Benachrichtigungen im Dialog „Wiedererkennung & PIN“: Zustand, Einschalten, Test, Ausschalten – jederzeit erreichbar */
   async function renderPushSec(){
     const sec = $('push-sec'), st = $('push-state'), acts = $('push-actions');
@@ -329,8 +432,8 @@
     let sub = null; try { sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); } catch (_) {}
     const on = sub && Notification.permission === 'granted';
     const b = (t, cls, fn) => { const x = el('button', 'btn btn-sm ' + cls, t); x.type = 'button'; x.addEventListener('click', () => fn(x)); acts.append(x); return x; };
-    if (!on) { say('Aus. Einschalten, um zu erfahren, wenn du nachrückst oder die Orga etwas mitteilt.'); b('Einschalten', 'btn-primary', () => enablePush()); return; }
-    say('An auf diesem Gerät.');
+    if (!on) { say('Aus. Einschalten, um zu erfahren, wenn du nachrückst oder die Orga etwas mitteilt.'); b('Einschalten', 'btn-primary', () => enablePush()); renderPushPrefs(false); return; }
+    say('An auf diesem Gerät.'); renderPushPrefs(true);
     b('Test senden', 'btn-soft', async x => {
       x.disabled = true;
       try {
@@ -368,9 +471,9 @@
     const box = $('next-up'), now = Date.now();
     const mine = tables.filter(t => !t.dauer && (t.teilnehmer.some(p => p.me) || t.own)).filter(t => t.startMs + 30*60000 > now).sort((a,b) => a.startMs - b.startMs);
     const waiting = tables.filter(t => (t.warteliste || []).some(p => p.me));
-    if (loaded && !conOver && !anyMine() && !myNames().length) {
+    if (loaded && !conOver && !anyMine() && !myNames().length && !adminKey) {
       box.hidden = false; const row = el('div', 'nu-row'), b = el('button', 'nu-more'); b.type = 'button';
-      b.append(icon('leave'), 'Schon dabei? Hier anmelden (' + (modOn('konten') ? 'Benutzername oder ' : '') + 'Name + PIN)'); b.addEventListener('click', () => openDevice());
+      b.append(icon('leave'), 'Schon dabei? Anmelden'); b.title = modOn('konten') ? 'Mit Benutzername oder Name + PIN' : 'Mit Name + PIN'; b.addEventListener('click', () => openDevice());
       row.append(b); box.replaceChildren(row); return;
     }
     // Erkannt (Einträge gehören diesem Gerät): klein „Angemeldet als …“ – Antippen öffnet Wiedererkennung & PIN.
@@ -389,7 +492,7 @@
       const txt = el('span', 'nu-txt');
       const when = m <= 0 ? 'läuft seit ' + fmtDur(-m) : m < 12*60 ? 'in ' + fmtDur(m) : '';
       txt.append(el('span', 'nu-k', m <= 0 ? 'Läuft gerade' : m <= 15 ? 'Gleich geht’s los' : playing ? 'Deine nächste Partie' : 'Dein nächster Tisch'),
-        el('span', 'nu-t', t.spiel), el('span', 'nu-s', [DAYS[t.tag] + ', ' + t.uhrzeit + ' Uhr', whereOf(t), when].filter(Boolean).join(' · ')));
+        noTr(el('span', 'nu-t', t.spiel)), el('span', 'nu-s', [DAYS[t.tag] + ', ' + t.uhrzeit + ' Uhr', whereOf(t), when].filter(Boolean).join(' · ')));
       const go = icon('chev'); go.setAttribute('class', 'i nu-go');
       b.append(ic, txt, go); b.setAttribute('aria-label', txt.textContent + '. Zur Partie springen');
       b.addEventListener('click', () => focusTable(t.id));
@@ -524,7 +627,7 @@
     (modCall('essen', 'cards') || []).forEach(c => list.append(c)); // Modul „Essen“: Essensabfragen
     if (!data.length) { if (!conOver) list.append(emptyState(dayAll.length > 0)); return; }
 
-    // Je volle Stunde eine Gruppe: 17:00 und 17:30 stehen unter „17:00 Uhr“ (jede Karte zeigt ihre eigene Startzeit)
+    // Je volle Stunde eine Gruppe: 17:00 und 17:30 stehen unter „ab 17:00 Uhr“ (jede Karte zeigt ihre eigene Startzeit)
     const groups = new Map();
     // Dauerspiele stehen gesammelt oben („Über mehrere Tage“)
     data.forEach(t => { const k = (isOver(t) ? 'x ' : '') + (t.dauer ? 'dauer' : (all ? t.tag+' ' : '')+hourOf(t)); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
@@ -536,7 +639,7 @@
         list.append(el('div', 'past-h', n === 1 ? 'Vorbei · 1 Partie' : 'Vorbei · ' + n + ' Partien'));
       }
       const g = el('section', t0Multi(items) ? 'group multi' : 'group'), t0 = items[0];
-      const h = el('h2','group-h'); h.append(el('span','t', t0.dauer ? 'Über mehrere Tage' : (all ? DAYS[t0.tag]+', ' : '')+hourOf(t0)+' Uhr'));
+      const h = el('h2','group-h'); h.append(el('span','t', t0.dauer ? 'Über mehrere Tage' : (all ? DAYS[t0.tag]+', ' : '')+'ab '+hourOf(t0)+' Uhr'));
       const end = Math.max(...items.map(endOf)); // Gruppe gilt als beendet, wenn alle ihre Partien vorbei sind
       const r = rel(items[0].startMs, end); const rs = el('span','rel '+r.cls, r.txt); rs.dataset.ms = items[0].startMs; rs.dataset.end = end; h.append(rs);
       const grid = el('div','cards'); items.forEach(t => grid.append(card(t)));
@@ -602,7 +705,7 @@
   // Lange „Hinweise zur Partie“ (z. B. Rollenspielrunden): erst ein paar Zeilen, dann „Ganzen Text zeigen“ – bleibt beim Neuzeichnen offen
   const notesOpen = new Set();
   function noteEl(t){
-    const n = el('div','note', t.beschreibung), long = t.beschreibung.length > 280 || t.beschreibung.split('\n').length > 5;
+    const n = noTr(el('div','note', t.beschreibung)), long = t.beschreibung.length > 280 || t.beschreibung.split('\n').length > 5;
     if (!long) return n;
     const wrap = el('div','note-wrap'), open = notesOpen.has(t.id);
     // Eingeklappt wird der Text innen (sonst schaut die nächste Zeile durchs Innenpolster)
@@ -634,7 +737,8 @@
     if (isQuizName(t.spiel)) top.append(el('span','badge quiz','🍻 Quiz'));
     if (isBotcName(t.spiel)) top.append(el('span','badge botc','🩸 Clocktower'));
 
-    const title = el('h3','game', t.spiel);
+    const title = el('div', 'game-row'); title.append(noTr(el('h3','game', t.spiel)));
+    if (!arch && favsOn()) title.append(favStar(t.spiel));
     const meta = el('div','meta');
     // Startzeit hervorgehoben (Farbschema, fett), Dauer normal dahinter
     const s1 = el('span', 'start');
@@ -642,6 +746,8 @@
     else s1.append(icon('clock'), el('b', 'when', (allDays() || arch ? SHORT[t.tag]+', ' : '')+t.uhrzeit+' Uhr'), FIELDS.duration ? ' · ca. ' + durTxt(t.dauerMin) : '');
     const s2 = el('span'); s2.append(icon('pin'), whereOf(t));
     meta.append(s1); if (whereOf(t)) meta.append(s2);
+    // Spielpartner-Felder: Schwierigkeit und „Regeln werden erklärt“
+    if (t.level || t.erklaert) { const s3 = el('span', 'lv'); s3.append([t.level ? 'Schwierigkeit: ' + t.level : '', t.erklaert ? 'Regeln werden erklärt' : ''].filter(Boolean).join(' · ')); meta.append(s3); }
 
     // Kartenkopf (immer sichtbar, antippen = Details auf/zu) und ausklappbare Details.
     const open = cardOpen(t), head = el('div','card-head'), det = el('div','card-details'); det.id = 'det-' + t.id; det.hidden = !open;
@@ -670,7 +776,7 @@
         const body = el('div','p-body'); const nm = el('div'); const pn = el('span','p-name', withNick(p.name, p.nick)); pn.title = withNick(p.name, p.nick); nm.append(pn);
         if (p.me) nm.append(el('span','p-tag','DU'));
         else if (p.name === t.ersteller) nm.append(el('span','p-tag','GASTGEBER'));
-        body.append(nm); if (p.kommentar) body.append(el('div','p-comment', p.kommentar));
+        body.append(nm); if (p.kommentar) body.append(noTr(el('div','p-comment', p.kommentar)));
         li.append(a, body); ul.append(li);
       });
       det.append(ul);
@@ -749,7 +855,7 @@
       }, 'leave')));
       // Weitere Person von diesem Gerät dazu (z. B. Partner oder Kind)
       if (!closed && !ended && !conOver && f > 0 && !signupLater()) actions.append(btn('Weitere Person','btn-ghost btn-sm', () => {
-        openJoin(t); prefillWho('joinname', ''); $('join-h').textContent = 'Weitere Person'; syncPinField('joinname', 'join-pin-f'); $('joinname').focus();
+        openJoin(t); prefillWho('joinname', ''); $('join-h').textContent = 'Weitere Person'; $('join-warn').hidden = true; $('join-save-txt').textContent = 'Mitspielen'; syncPinField('joinname', 'join-pin-f'); $('joinname').focus();
       }, 'plus'));
     } else if (waitPos) {
       actions.append(btn('Warteliste verlassen','btn-ghost btn-sm grow', async () => {
@@ -778,6 +884,8 @@
       actions.append(quickManage);
       actions.append(btn('Verwalten','btn-soft btn-sm', () => openManage(t), 'cog'));
     }
+    const sp = (t.own || t.owner) && !closed && !ended && !conOver ? modCall('spielpartner', 'cardHint', t) : null; // Modul „Spielpartner“: Suchende einladen
+    if (sp) c.append(sp);
     if (actions.childElementCount) c.append(actions);
     return c;
   }
@@ -801,7 +909,7 @@
       const open = cardOpen(t), det = el('div', 'card-details'); det.id = 'det-' + t.id; det.hidden = !open;
       const ul = el('ul', 'lunch-names');
       [...t.teilnehmer.filter(p => p.me), ...t.teilnehmer.filter(p => !p.me)].forEach(p => {
-        const li = el('li', p.me ? 'me' : '', p.me ? 'Du' : p.name); if (p.kommentar) li.append(el('small', null, ' · ' + p.kommentar)); ul.append(li);
+        const li = el('li', p.me ? 'me' : '', p.me ? 'Du' : p.name); if (p.kommentar) li.append(noTr(el('small', null, ' · ' + p.kommentar))); ul.append(li);
       });
       det.append(ul);
       const tg = el('button', 'card-toggle'); tg.type = 'button'; tg.setAttribute('aria-expanded', String(open)); tg.setAttribute('aria-controls', det.id);
@@ -841,7 +949,7 @@
     try {
       let data, lun;
       if (Array.isArray(given)) { data = given; lun = givenLunch || null; }
-      else { const b = await call('getBoard', auth()); data = b.tables; lun = b.mittag || null; applyInfos(b.infos, b.seenAt); }
+      else { const b = await call('getBoard', auth()); data = b.tables; lun = b.mittag || null; applyInfos(b.infos, b.seenAt); offlineSaved(b.infos); }
       const json = JSON.stringify([data, lun, backend.mealPolls()]);
       const first = !gotServer; loaded = true; gotServer = true;
       document.body.classList.remove('pending'); // Zugang bestätigt
@@ -849,14 +957,15 @@
       setTimeout(() => { checkReminders(); checkCalChanges(); }, 0);
       $('status').classList.remove('stale');
       if (first && !userPickedDay && !todayKey) { const k = dayKeys.find(k => data.some(t => t.tag === k)); if (k) active = k; }
-      if (json !== lastJson || first) { lastJson = json; tables = data; lunch = lun; updateGameList(); if (!anyOpen()) render(); else { pendingRender = true; if ($('groupmodal').open) renderGroups(); } }
+      if (json !== lastJson || first) { if (!first) planBoardChanged(); lastJson = json; tables = data; lunch = lun; updateGameList(); roomsBoardChanged(); if (!anyOpen()) render(); else { pendingRender = true; if ($('groupmodal').open) renderGroups(); } }
       if (archiveMode && !archiveLoading) loadArchive();
       if (paramsDone) syncAddress(); // erst nach Übernahme der neuen Daten
-      syncPins(); syncPush();
+      syncOffBar(null); syncPins(); syncPush(); loadFavs().then(ch => { if (ch && !anyOpen()) render(); });
       $('status').classList.remove('err');
       $('status-txt').textContent = 'Aktualisiert '+fmtClock(Date.now());
       loadModules(); // Zugang bestätigt: eingeschaltete Module nachladen
       modCall('spiele', 'onBoard');
+      modCall('spielpartner', 'onBoard');
       if (manual) toast('Auf dem neuesten Stand');
     } catch (e) {
       if (gateShown || (e && e.data && e.data.closed)) return; // Zugangsseite statt Fehlermeldung
@@ -866,13 +975,15 @@
         if (backend.myPeople().length || adminKey) loadCache(); else clearCache();
         document.body.classList.remove('pending');
       }
+      if (!gotServer && backend.myPeople().length) offlineInfos();
+      syncOffBar(e);
       $('status').classList.add('err'); $('status-txt').textContent = cachedAt && !gotServer ? 'Offline · Stand ' + fmtClock(cachedAt) + ' Uhr' : 'Aktualisierung fehlgeschlagen';
       if (manual || !loaded) toast('Keine Verbindung: '+e.message, true);
       if (!loaded) { loaded = true; render(); }
     } finally { rb.classList.remove('loading'); }
   }
   let pendingRender = false, gotServer = false, cachedAt = 0, lastInboxJson = '';
-  const fmtClock = ms => new Date(ms).toLocaleTimeString('de-DE', {timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit'});
+  const fmtClock = ms => new Date(ms).toLocaleTimeString((window.CV?.locale || 'de-DE'), {timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit'});
 
   /* ---------- Sofort-Anzeige: letzter Stand aus dem Browser ---------- */
   const cacheWho = () => token + (adminKey ? '|orga' : '');
@@ -898,7 +1009,7 @@
   document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => { if (pendingRender && !anyOpen()) { pendingRender = false; render(); } }));
 
   // Schreiben + neue Liste in einem Server-Aufruf. Liefert {result, tables}; die Liste übernimmt danach applyList().
-  const write = (fn, ...args) => call('writeAndList', fn, args, auth());
+  const write = (fn, ...args) => { if (!navigator.onLine) return Promise.reject(new Error('Offline – Ändern geht erst wieder mit Verbindung.')); return call('writeAndList', fn, args, auth()); };
   const applyList = r => refresh(false, r && r.tables, r && r.mittag);
   // Sofort-Anzeige: Änderung erst lokal zeigen, dann speichern; bei Fehler zurück auf den Server-Stand.
   function optimistic(id, mutate){
@@ -1053,10 +1164,11 @@
     try {
       const own = editing && tables.find(x => x.id === editing);
       const playing = editing ? !!(own && own.teilnehmer.some(p => p.me)) : $('mitspielen').checked;
-      const tag = radio('tag'), mins = toMin(normalizedTime($('uhrzeit').value));
-      if (playing && tag && !$('multi').checked) {
-        const clash = tables.filter(x => x.id !== editing && !x.dauer && x.tag === tag && x.teilnehmer.some(p => p.me) && Math.abs(toMin(x.uhrzeit) - mins) < 120);
-        if (clash.length) txt = 'Achtung: Du bist um ' + clash.map(x => x.uhrzeit + ' Uhr schon bei „' + x.spiel + '“').join(' und ') + ' eingetragen.';
+      const tag = radio('tag'), day = CON_DAYS.find(d => d.key === tag), time = normalizedTime($('uhrzeit').value);
+      if (tag && day && day.date && time && !$('multi').checked) {
+        const s = berlinMs(day.date, time), c = clashesAt(s, s + (Number($('dauer').value) || 120) * 60000, editing);
+        if (!playing) c.hard = [];
+        txt = clashText(c);
       }
     } catch (_) {}
     txt = [copyNote, txt].filter(Boolean).join('\n');
@@ -1065,6 +1177,7 @@
   $('tag-seg').addEventListener('change', syncClash);
   $('multi').addEventListener('change', () => { syncMulti(); syncClash(); });
   $('uhrzeit').addEventListener('input', syncClash);
+  $('dauer').addEventListener('input', syncClash);
   $('quick-times').addEventListener('click', syncClash);
   $('mitspielen').addEventListener('change', syncClash);
 
@@ -1076,7 +1189,7 @@
   // Vor Con-Beginn: Tische ansehen/eröffnen ja, anmelden nein (Orga ausgenommen).
   const signupLater = () => !adminKey && !!eventInfo && eventInfo.nurCon !== false && Number(eventInfo.startMs) > Date.now();
   const whenTxt = ms => { const p = berlinParts(ms); return SHORT[WD_KEY[p.weekday]] + ' ' + p.day + '.' + p.month + '., ' + p.hour + ':' + p.minute + ' Uhr'; };
-  function openNew(){
+  function openNew(fromCopy){
     if (!loaded) { toast('Die Pinnwand lädt noch – einen Moment, dann geht es.', true); return; } // sonst stimmen Tage und Räume noch nicht
     if (needLogin()) return;
     if (!adminKey && eventInfo && Number(eventInfo.tablesFromMs) > Date.now()) { toast('Tische können ab ' + whenTxt(eventInfo.tablesFromMs) + ' eröffnet werden.', true, 6000); return; }
@@ -1087,12 +1200,13 @@
     $('multi').checked = false; $('bis-tag').value = dayKeys[dayKeys.length - 1]; $('bis-uhrzeit').value = '18:00'; syncMulti(); fillSpots('');
     applyNameMode(); prefillWho('ersteller', defaultName()); $('creator-fields').hidden = false; $('erstellerpin').value = ''; $('erstellernick').value = ''; syncPinField('ersteller', 'ersteller-pin-f'); $('creator-comment').hidden = false;
     $('modal-title').textContent = 'Spieltisch eröffnen'; $('save').textContent = 'Tisch eröffnen'; $('modal-error').textContent = '';
-    syncClash(); $('modal').showModal(); growDesc(); centerSelectedQuick(); $('spiel').focus({preventScroll:true});
+    if (fromCopy !== true) restoreDraft();
+    syncClash(); showTableModal(); growDesc(); centerSelectedQuick(); $('spiel').focus({preventScroll:true});
   }
   // Neuer Tisch mit den Mitspielern eines bestehenden Tisches (z. B. „noch eine Runde, anderes Spiel“)
   let copyFrom = null, copyNote = '';
   function openCopy(t){
-    openNew(); if (!$('modal').open) return;
+    openNew(true); if (!$('modal').open) return;
     copyFrom = t.id;
     const end = berlinParts(endOf(t)), mins = +end.hour * 60 + +end.minute, next = Math.ceil(mins / 30) * 30;
     const clock = next >= 24 * 60 ? '24:00' : String(Math.floor(next / 60)).padStart(2, '0') + ':' + String(next % 60).padStart(2, '0');
@@ -1110,10 +1224,35 @@
     $('spiel').value = t.spiel; setRadio('tag', t.tag); $('uhrzeit').value = String(t.uhrzeit).slice(0,5); syncQuick(); ensureRoom(t.raum); setRadio('raum', t.raum); maxSp = t.maxSpieler; syncQuiz();
     $('dauer').value = t.dauer ? 120 : Number(t.dauerMin) || 120; syncDauer();
     $('multi').checked = !!t.dauer; if (t.dauer) { $('bis-tag').value = t.bisTag; $('bis-uhrzeit').value = t.bisUhrzeit; } syncMulti();
-    fillSpots(t.tisch || ''); $('beschreibung').value = t.beschreibung || ''; EXTRAS.forEach(k => { $(k).value = t[k] || ''; }); $('mitleitung').value = t.mitleitung || ''; $('ersteller').value = t.ersteller; $('creator-fields').hidden = true;
+    fillSpots(t.tisch || ''); $('level').value = t.level || ''; $('explains').checked = !!t.erklaert; $('beschreibung').value = t.beschreibung || ''; EXTRAS.forEach(k => { $(k).value = t[k] || ''; }); $('mitleitung').value = t.mitleitung || ''; $('ersteller').value = t.ersteller; $('creator-fields').hidden = true;
     $('modal-title').textContent = 'Spieltisch bearbeiten'; $('save').textContent = 'Änderungen speichern'; $('modal-error').textContent = '';
-    syncClash(); $('modal').showModal(); growDesc(); centerSelectedQuick();
+    syncClash(); showTableModal(); growDesc(); centerSelectedQuick();
   }
+  // Entwurf eines neuen Tisches: bleibt in diesem Tab erhalten (Schließen, Browser-Zurück, Neuladen), bis der Tisch eröffnet ist.
+  const KEY_DRAFT = KP + 'tableDraft', DRAFT_FIELDS = ['spiel', 'beschreibung', 'kommentar', ...EXTRAS];
+  function saveDraft(){
+    if (editing || copyFrom) return;
+    const d = {}; DRAFT_FIELDS.forEach(k => { const v = $(k).value; if (v && v.trim()) d[k] = v; });
+    try { Object.keys(d).length ? sessionStorage.setItem(KEY_DRAFT, JSON.stringify({ at: Date.now(), d })) : sessionStorage.removeItem(KEY_DRAFT); } catch (_) {}
+  }
+  function restoreDraft(){
+    let x = null; try { x = JSON.parse(sessionStorage.getItem(KEY_DRAFT) || 'null'); } catch (_) {}
+    if (!x || !x.d || Date.now() - Number(x.at) > 12 * 3600e3) return;
+    DRAFT_FIELDS.forEach(k => { if (typeof x.d[k] === 'string') $(k).value = x.d[k]; });
+  }
+  const dropDraft = () => { try { sessionStorage.removeItem(KEY_DRAFT); } catch (_) {} };
+  $('editform').addEventListener('input', saveDraft);
+  // Browser-Zurück (auch die Zurück-Taste am Handy) schließt das Formular, statt die Pinnwand zu verlassen.
+  // Ein eigener Verlaufseintrag je geöffnetem Formular; schließt es anders (✕, Esc, Speichern), wird er wieder entfernt.
+  function showTableModal(){
+    $('modal').showModal();
+    try { if (!(history.state && history.state.cvDlg)) history.pushState({ cvDlg: 'modal' }, ''); } catch (_) {}
+  }
+  addEventListener('popstate', () => { if ($('modal').open) $('modal').close(); });
+  $('modal').addEventListener('close', () => {
+    saveDraft();
+    if (history.state && history.state.cvDlg) try { history.back(); } catch (_) {}
+  });
   let joinWait = false;
   function setJoinMode(wait, t){
     joinWait = wait; const m = !!(t && t.mittag);
@@ -1131,9 +1270,10 @@
     setTimeout(() => syncPinField('joinname', 'join-pin-f'), 0); $('joinpin').value = ''; $('joinnick').value = '';
     joining = t.id; $('join-title').textContent = t.mittag ? lunchTitle(t) + (lunchTime(t) ? ' · Essen: ' + lunchTime(t) : '') : t.spiel+' · '+DAYS[t.tag]+', '+t.uhrzeit+' Uhr · '+[t.raum, t.tisch ? spotLabel(t.tisch) : ''].filter(Boolean).join(' · '); $('join-error').textContent = '';
     applyNameMode(); prefillWho('joinname', defaultName()); $('joincomment').value = '';
-    const clash = t.mittag ? [] : tables.filter(x => x.id !== t.id && x.tag === t.tag && x.teilnehmer.some(p => p.me) && Math.abs(x.startMs - t.startMs) < 120*60000);
-    $('join-warn').hidden = !clash.length;
-    if (clash.length) $('join-warn').textContent = 'Achtung: Du bist um '+clash.map(x => x.uhrzeit+' Uhr schon bei „'+x.spiel+'“').join(' und ')+' eingetragen.';
+    // Überschneidung: Hinweis; bei eigenem Platz zur selben Zeit heißt der Knopf „Trotzdem mitspielen“ (kein Verbot)
+    const c = t.mittag || t.dauer ? {hard: [], soft: [], meals: []} : clashesAt(t.startMs, endOf(t), t.id), txt = clashText(c);
+    $('join-warn').hidden = !txt; $('join-warn').textContent = txt;
+    if (c.hard.length && !wait) $('join-save-txt').textContent = 'Trotzdem mitspielen';
     $('joinmodal').showModal(); ($('joinname').value ? $('joincomment') : $('joinname')).focus();
   }
   function openComment(t, me){ commenting = t.id; $('comment-title').textContent = t.spiel; $('mycomment').value = me.kommentar || ''; $('comment-error').textContent = ''; $('commentmodal').showModal(); $('mycomment').focus(); }
@@ -1348,7 +1488,7 @@
   function applyInfos(i, seen){
     if (!i || !Array.isArray(i.meldungen)) return;
     if (seen !== undefined) { serverSeen = Math.max(serverSeen, Number(seen) || 0); boardSeen = true; }
-    INFOS = {meldungen: i.meldungen, essen: i.essen || {}, plan: i.plan || null, menu: i.menu || {}, cooking: i.cooking || null};
+    INFOS = {meldungen: i.meldungen, essen: i.essen || {}, plan: i.plan || null, menu: i.menu || {}, cooking: i.cooking || null, programm: i.programm || []};
     // Gelesen-Liste auf vorhandene Mitteilungen kürzen
     const ids = INFOS.meldungen.map(m => m.id), r = readIds().filter(x => ids.includes(x)); ls.set(KEY_READ, JSON.stringify(r));
     renderNews();
@@ -1361,7 +1501,7 @@
     const b = el('button', 'news-btn'); b.type = 'button';
     const tx = el('span', 'tx'); tx.append(el('b', null, u.length === 1 ? 'Neue Mitteilung der Orga' : u.length + ' neue Mitteilungen der Orga'), el('span', 'pv', u[0].text.replace(/\s+/g, ' ')));
     const go = icon('chev'); go.setAttribute('class', 'i nu-go');
-    b.append(icon('megaphone'), tx, go); b.setAttribute('aria-label', tx.textContent + '. Öffnen');
+    b.append(icon('megaphone'), tx, go); b.setAttribute('aria-label', tx.firstChild.textContent + ': ' + u[0].text.replace(/\s+/g, ' ') + '. Öffnen');
     b.addEventListener('click', openInfos);
     box.replaceChildren(b); box.hidden = false;
   }
@@ -1466,11 +1606,14 @@
     if (!INFOS.meldungen.length) s1.append(el('p', 'help', 'Zurzeit keine Mitteilungen.'));
     INFOS.meldungen.forEach(m => {
       const c = el('div', 'msg' + (hl.includes(m.id) ? ' unread' : ''));
-      c.append(el('p', null, m.text), el('small', null, fmtWhen(m.atMs) + ' Uhr'));
+      c.append(noTr(el('p', null, m.text)), el('small', null, fmtWhen(m.atMs) + ' Uhr'));
       s1.append(c);
     });
     if (adminKey) { const a = el('a', 'btn btn-soft btn-sm', 'Mitteilungen bearbeiten'); a.href = VW + '#infos'; s1.append(a); }
     body.append(s1);
+    // Programm der Con (Pinnwand › Programm)
+    const sp = programmeSection();
+    if (sp) { if (adminKey) { const a = el('a', 'btn btn-soft btn-sm', 'Programm bearbeiten'); a.href = VW + '#programm'; sp.append(a); } body.append(sp); }
     // Essenszeiten je Con-Tag
     const s2 = el('section', 'inf-sec'), head = el('div'); head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px';
     const h3 = el('h3', null, 'Essenszeiten'); h3.style.margin = '0'; head.append(h3);
@@ -1505,8 +1648,10 @@
       });
       grid.append(c);
     });
-    s2.append(grid);
-    s2.append(el('p', 'help', 'Zeiten können sich noch ändern – hier steht immer der aktuelle Stand.'));
+    // Noch gar nichts eingetragen (keine Zeit, kein Gericht, keine Selbstversorgung): eine Zeile statt lauter „noch offen“
+    const anyInfo = (INFOS.cooking && INFOS.cooking.selfCater) || days.some(d => d.date && (Object.values(INFOS.essen[d.date] || {}).some(Boolean) || Object.keys((INFOS.menu || {})[d.date] || {}).length));
+    if (days.length && !anyInfo) s2.append(el('p', 'help', 'Die Essenszeiten stehen hier, sobald die Orga sie eingetragen hat.'));
+    else if (days.length) { s2.append(grid); s2.append(el('p', 'help', 'Zeiten können sich noch ändern – hier steht immer der aktuelle Stand.')); }
     if (adminKey) { const a = el('a', 'btn btn-soft btn-sm', 'Essensplan bearbeiten'); a.href = VW + '#essensplan'; s2.append(a); }
     if (INFOS.cooking && INFOS.cooking.selfCater && (INFOS.cooking.recipes || []).length) s2.append(el('p', 'help', 'Allergene sind aus den Zutaten abgeleitet. Bei einer Allergie bitte vor dem Essen beim Kochteam nachfragen.'));
     if (modOn('essen')) body.append(s2); // Modul „Essen“
@@ -1558,7 +1703,7 @@
   function applyEventInfo(info){
     if (!info) return;
     eventInfo = info;
-    setRooms(info.rooms); setSpots(info.spots); setDays(info.days); applyLook(info.look); if (info.infos && !boardSeen) INFOS = {meldungen: info.infos.meldungen || [], essen: info.infos.essen || {}, plan: info.infos.plan || null, menu: info.infos.menu || {}, cooking: info.infos.cooking || null};
+    setRooms(info.rooms); setSpots(info.spots); setDays(info.days); applyLook(info.look); if (info.infos && !boardSeen) INFOS = {meldungen: info.infos.meldungen || [], essen: info.infos.essen || {}, plan: info.infos.plan || null, menu: info.infos.menu || {}, cooking: info.infos.cooking || null, programm: info.infos.programm || []};
     if (info.url) APP_URL = info.url;
     conOver = Date.now() >= overAt(info); // Sonntag eine Stunde nach Con-Ende (So 13:00)
     document.body.classList.toggle('over', conOver);
@@ -1575,7 +1720,10 @@
     const isAdmin = adminKey === 'admin';
     $('orga-txt').textContent = isAdmin ? '🛡️ Admin' : '🛡️ Orga';
     $('orga-home').hidden = !isAdmin;
-    $('orga-exit').textContent = isAdmin ? 'Admin-Modus beenden' : 'Orga-Modus beenden';
+    $('orga-exit').replaceChildren(el('span', 'ob-l', isAdmin ? 'Admin-Modus beenden' : 'Orga-Modus beenden'), el('span', 'ob-s', 'Beenden'));
+    $('orga-exit').setAttribute('aria-label', isAdmin ? 'Admin-Modus beenden' : 'Orga-Modus beenden');
+    $('orga-home').replaceChildren('🏠', el('span', 'ob-l', ' Startseite'));
+    $('orga-home').setAttribute('aria-label', 'Startseite');
   }
   /* ---------- Einstellungen: eigene Verwaltungsseite (Anmeldung, Con, Räume, Personen, Infos, Essen, Orga-Links) ---------- */
   $('orga-hub').addEventListener('click', () => { location.href = VW; });
@@ -1589,7 +1737,7 @@
       const r = await backend.adminLogin($('admin-pw').value, $('admin-code').value.trim(), $('admin-user').value.trim());
       if (r === 'need2fa') { $('admin-code-f').hidden = false; $('admin-code').focus(); return; }
       adminKey = 'admin'; ls.set(KEY_ADMIN, ''); $('adminmodal').close(); clearCache(); lastJson = ''; renderOrgaBar(); syncAddress(true);
-      await refresh(); toast(r === 'recovered' ? 'Angemeldet mit dem Wiederherstellungscode. Die Zwei-Faktor-Anmeldung ist jetzt aus – bitte in der Verwaltung neu einrichten.' : 'Als Admin angemeldet. Alle Einstellungen: ⚙️ oben.', false, r === 'recovered' ? 9000 : 5000);
+      await refresh(); toast(r === 'recovered' ? 'Angemeldet mit dem Wiederherstellungscode. Die Zwei-Faktor-Anmeldung ist jetzt aus – bitte auf der Startseite unter Einstellungen › Dein Admin-Zugang neu einrichten.' : 'Als Admin angemeldet. Alle Einstellungen: ⚙️ oben.', false, r === 'recovered' ? 9000 : 5000);
     } catch (e) { $('admin-error').textContent = e.message; }
     finally { b.disabled = false; }
   });
@@ -2020,16 +2168,20 @@
   // im Orga-Modus in der Adresse, damit „Zum Home-Bildschirm“ (eigener Speicher auf dem iPhone) den Orga-Modus mitnimmt.
   // Tische (Liste der Orga; ohne Liste freier Text). Belegt = gleicher Tag, Zeiten überschneiden sich.
   let SPOTS = [];
-  function setSpots(list){ if (Array.isArray(list)) { SPOTS = list; fillSpots(); } }
+  function setSpots(list){ if (Array.isArray(list)) { SPOTS = list; fillSpots(); roomsBoardChanged(); } }
   function fillSpots(keep){
-    const sel = $('tisch'), txt = $('tisch-txt'), cur = keep !== undefined ? keep : (SPOTS.length ? sel.value : txt.value);
+    const sel = $('tisch'), txt = $('tisch-txt'), cur0 = keep !== undefined ? keep : (SPOTS.length ? sel.value : txt.value);
     sel.hidden = !SPOTS.length; txt.hidden = !!SPOTS.length; $('tisch-help').hidden = !SPOTS.length;
-    if (!SPOTS.length) { txt.value = cur || ''; return; }
+    if (!SPOTS.length) { txt.value = cur0 || ''; return; }
     let tag = radio('tag'), mins = null; try { mins = toMin(normalizedTime($('uhrzeit').value)); } catch (_) {}
     const dur = Number($('dauer').value) || 120, multi = $('multi').checked;
     const busy = name => multi || !tag || mins === null ? null : tables.find(x => x.id !== editing && !x.dauer && x.tisch === name && x.tag === tag
       && toMin(x.uhrzeit) < mins + dur && mins < toMin(x.uhrzeit) + (Number(x.dauerMin) || 120));
-    const names = SPOTS.map(s => s.name); if (cur && !names.includes(cur)) names.push(cur);
+    // Tische mit festem Raum nur in diesem Raum (leer = in jedem Raum; ohne Feld „Raum“ alle)
+    const room = FIELDS.room !== false ? (radio('raum') || '') : '';
+    // gewählter Tisch steht in einem anderen Raum: Auswahl zurücksetzen (beim Bearbeiten bleibt der bisherige Tisch)
+    const cs = SPOTS.find(x => x.name === cur0), cur = keep === undefined && cs && cs.room && room && cs.room !== room ? '' : cur0;
+    const names = SPOTS.filter(s => !room || !s.room || s.room === room).map(s => s.name); if (cur && !names.includes(cur)) names.push(cur);
     sel.replaceChildren(el('option', null, '– noch offen –'), ...names.map(n => {
       const s = SPOTS.find(x => x.name === n), b = busy(n), o = el('option', null, spotLabel(n) + (s && s.hint ? ' (' + s.hint + ')' : '') + (b ? ' – belegt: ' + b.spiel + ' ab ' + b.uhrzeit : ''));
       o.value = n; return o;
@@ -2037,7 +2189,7 @@
     sel.firstChild.value = ''; sel.value = cur || '';
   }
   const spotValue = () => (SPOTS.length ? $('tisch').value : $('tisch-txt').value).trim();
-  ['tag-seg', 'quick-times'].forEach(id => $(id).addEventListener('change', () => fillSpots()));
+  ['tag-seg', 'quick-times', 'rooms'].forEach(id => $(id).addEventListener('change', () => fillSpots()));
   $('quick-times').addEventListener('click', () => fillSpots());
   ['uhrzeit', 'dauer'].forEach(id => $(id).addEventListener('input', () => fillSpots()));
   $('multi').addEventListener('change', () => fillSpots());
@@ -2093,7 +2245,7 @@
       const multi = !$('multi-f').hidden && $('multi').checked;
       const bisUhrzeit = multi ? normalizedTime(need('bis-uhrzeit', 'Bitte angeben, bis wann das Dauerspiel läuft.')) : '';
       if (multi && dayKeys.indexOf($('bis-tag').value) < dayKeys.indexOf(radio('tag'))) throw new Error('Das Dauerspiel kann nicht vor seinem Beginn enden – bitte einen späteren Tag wählen.');
-      data = { dauer: multi, bisTag: multi ? $('bis-tag').value : '', bisUhrzeit,spiel, tag:radio('tag'), uhrzeit, raum:radio('raum') || '', tisch: FIELDS.spot ? spotValue() : undefined, extra:$('extra').value.trim(), extra2:$('extra2').value.trim(), extra3:$('extra3').value.trim(), maxSpieler:maxSp, dauerMin:Number($('dauer').value), ersteller, pin, nickname: pin ? $('erstellernick').value.trim() : '', mitspielen:$('mitspielen').checked, beschreibung:$('beschreibung').value, mitleitung:hasMitleitung(spiel) ? $('mitleitung').value.trim().replace(/\s+/g, ' ') : '', kommentar:$('kommentar').value, copyFrom};
+      data = { dauer: multi, bisTag: multi ? $('bis-tag').value : '', bisUhrzeit,spiel, tag:radio('tag'), uhrzeit, raum:radio('raum') || '', tisch: FIELDS.spot ? spotValue() : undefined, extra:$('extra').value.trim(), extra2:$('extra2').value.trim(), extra3:$('extra3').value.trim(), level: FIELDS.level ? $('level').value : undefined, erklaert: FIELDS.explains ? $('explains').checked : undefined, maxSpieler:maxSp, dauerMin:Number($('dauer').value), ersteller, pin, nickname: pin ? $('erstellernick').value.trim() : '', mitspielen:$('mitspielen').checked, beschreibung:$('beschreibung').value, mitleitung:hasMitleitung(spiel) ? $('mitleitung').value.trim().replace(/\s+/g, ' ') : '', kommentar:$('kommentar').value, copyFrom};
     } catch (e) {
       if (e.pinName) { askPin(e.pinName, () => $('editform').requestSubmit()); return; }
       if (e.claimName) { askClaim(e.claimName, () => $('erstellerpin').value.trim(), () => $('editform').requestSubmit(), m => { $('modal-error').textContent = m; }); return; }
@@ -2103,7 +2255,7 @@
     try {
       let listed;
       if (editing) listed = await write('editTable', editing, data, auth());
-      else { listed = await write('createTable', data, auth()); ls.set(KEY_NAME, data.ersteller.trim()); rememberPin(data.ersteller); }
+      else { listed = await write('createTable', data, auth()); ls.set(KEY_NAME, data.ersteller.trim()); rememberPin(data.ersteller); $('editform').reset(); if (!copyFrom) dropDraft(); } // geleertes Formular: beim Schließen bleibt kein Entwurf
       const wasNew = !editing;
       active = data.tag; $('modal').close(); await applyList(listed); toast(wasNew ? 'Spieltisch eröffnet' : 'Änderungen gespeichert');
     } catch (e) {
@@ -2113,6 +2265,10 @@
     }
     finally { setBusy(false, $('save')); }
   });
+
+  // Gerät: Essenszeiten bei Überschneidungen mit prüfen (Standard an)
+  $('clash-meals').checked = mealClashOn();
+  $('clash-meals').addEventListener('change', e => ls.set(KEY_CLASH_MEALS, e.target.checked ? '1' : '0'));
 
   const joinedMsg = t => t && t.mittag ? 'Eingetragen – guten Appetit!' : 'Du bist dabei. Viel Spaß!';
   $('joinform').addEventListener('submit', async ev => {

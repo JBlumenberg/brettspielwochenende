@@ -11,28 +11,37 @@ import { ARCHIVED_MSG, loadCon, orgaOf, type ConRow } from './con';
 import { board, buildBoard } from './module/pinnwand/board';
 import { changePin, identify, logoutPerson, me, orgaPeople, orgaSetPin, updateMe, peopleList, orgaCreatePerson, resolveName } from './module/pinnwand/people';
 import { addPlayer, createTable, drawGroups, editTable, join, joinWaitlist, leave, leaveWaitlist, removeSeat, setStatus, updateComment } from './module/pinnwand/tables';
-import { createOrgaKey, deleteOrgaKey, listOrgaKeys, orgaLogin, saveRooms, saveSettings, saveSpots, showOrgaKey } from './orga';
+import { createOrgaKey, deleteOrgaKey, listOrgaKeys, orgaLogin, saveRooms, printContact, saveSettings, saveSpots, showOrgaKey } from './orga';
 import { dmInbox, dmRead, sendDm } from './module/pinnwand/dm';
 import { chatUnread, getChat, postChat } from './module/chat/chat';
 import { subscribe, testPush, unsubscribe } from './module/pinnwand/push';
+import { getNotifyPrefs, setNotifyPrefs } from './module/pinnwand/benachrichtigungen';
+import { endSeek, inviteSeekers, saveSeek } from './module/spielpartner/runde';
+import { historyList, historyRestore } from './module/protokoll/protokoll';
+import { deletePlan, planImage, savePositions, uploadPlan } from './module/pinnwand/raumplan';
 import { confirmReset, requestReset, setEmail } from './mail';
 import { libraryDelete, libraryList, libraryReset, librarySave } from './module/rezepte/recipes';
 import { cookingAddEntry, cookingDeleteEntry, cookingDeleteRecipe, cookingOverview, cookingSaveRecipe, cookingTeamPeople } from './module/selbstversorger/cooking';
 import { answerMeal, deleteMealPoll, listMeals, mealReport, myMeals, saveMealPoll, signupPollsOverview } from './module/essen/meals';
 import { inviteManual, inviteOptout, invitePreview, inviteOverview, invitePrefill, inviteQueue, inviteResend, inviteSendNow } from './module/einladungen/invites';
 import { assignRoom, checkIn, kitchen, linkBoard, regCsv, regDelete, regList, regUpdate, roomApply, roomProposal, capacityPreview, personFacts, deleteAllergy, personMeal } from './module/anmeldung/regadmin';
-import { purgeBoard, purgeMessages, purgeOverview, purgeRegistrations, purgeSensitive, qrCode } from './purge';
+import { purgeAuto, purgeBoard, purgeMessages, purgeOverview, purgeRegistrations, purgeSensitive, qrCode } from './purge';
 import { dataReportPreview, dataReportSend } from './module/anmeldung/auskunft';
 import { mailingCreate, mailingOverview, mailingPreview, mailingSendNow, mailingTest, decide, regMail } from './module/rundmail/rundmail';
 import { quickPicksGet, quickPicksSave } from './module/pinnwand/quickpicks';
 import { pageTextPreview, templateDelete, templateSave, templatesOverview } from './textvars';
+import { checkCon } from './pruefung';
+import { overview } from './ueberblick';
+import { saveTemplate } from './vorlagen';
+import { conStats } from './kennzahlen';
 import { accessReset, accessSend, accessSendAll, accountForgot, accountLogin, accountSession, accountSetup, accountSetupCheck } from './module/konten/accounts';
 import { boardAccess, cancelRegistration, deleteRegistration, myRegistration, resendLink, signup, signupForm, usernameCheck, updateRegistration } from './module/anmeldung/signup';
 import { deleteLodgingType, getRegAdmin, renameLodging, saveLodgingType, saveRegSettings } from './module/anmeldung/registration';
 import { addItem, deleteItem, inbox, listMarket, markRead, sendMessage, updateItem } from './module/flohmarkt/market';
 import { addMessage, deleteMessage, ics, orgaDelete, orgaRemovePin, orgaRename, seen } from './module/pinnwand/extras';
+import { deleteCalendarKey, deleteProgramme, myPlan, newCalendarKey, saveProgramme } from './module/pinnwand/programm';
 import { stats } from './module/statistik/statistik';
-import { addBroughtGame, myGameInterest, setGameInterest, addWish, deleteWish, broughtGames, deleteBroughtGame, updateBroughtGame } from './module/spiele/spiele';
+import { addBroughtGame, myGameInterest, setGameInterest, addWish, deleteWish, setFavorite, broughtGames, deleteBroughtGame, updateBroughtGame } from './module/spiele/spiele';
 import { saveMeals } from './module/essen/essensplan';
 
 type H = (req: Request, env: Env, con: ConRow, url: URL) => Promise<Response>;
@@ -53,7 +62,16 @@ const plain: Record<string, H> = {
   'POST orga/keys/show': showOrgaKey,
   'POST orga/rooms': saveRooms,
   'POST orga/tische': saveSpots,
+  'POST orga/raumplan/bild': uploadPlan,
+  'POST orga/raumplan/loeschen': deletePlan,
+  'POST orga/raumplan/plaetze': savePositions,
   'POST orga/settings': saveSettings,
+  'GET orga/aushang': printContact,
+  'GET orga/kennzahlen': conStats,
+  'POST orga/kennzahlen': conStats,
+  /** Admin: Einstellungen dieser Con als Vorlage sichern (Liste und Löschen unter /api/admin/vorlagen) */
+  'POST orga/vorlage': async (req, env, con) => { if (!(await orgaOf(req, env, con)).admin) throw new ApiError(403, 'Nur für Admins.'); return saveTemplate(req, env, con.slug); },
+  'POST orga/aushang': printContact,
   'GET orga/people': orgaPeople,
   'POST seen': seen,
   'GET stats': stats,
@@ -63,8 +81,14 @@ const plain: Record<string, H> = {
   'POST games/interest': setGameInterest,
   'POST games/wish': addWish,
   'POST games/wish/delete': deleteWish,
+  'POST games/favorit': setFavorite,
   'POST orga/messages': addMessage,
   'POST orga/messages/delete': deleteMessage,
+  'POST orga/programm': saveProgramme,
+  'POST orga/programm/delete': deleteProgramme,
+  'GET plan': myPlan,
+  'POST plan/kalender': newCalendarKey,
+  'POST plan/kalender/aus': deleteCalendarKey,
   'POST orga/meals': saveMeals,
   'GET market': listMarket,
   'POST market': addItem,
@@ -77,6 +101,13 @@ const plain: Record<string, H> = {
   'POST push/subscribe': subscribe,
   'POST push/unsubscribe': unsubscribe,
   'POST push/test': testPush,
+  'GET push/einstellungen': getNotifyPrefs,
+  'POST push/einstellungen': setNotifyPrefs,
+  'POST runde': saveSeek,
+  'POST runde/ende': endSeek,
+  'POST runde/einladen': inviteSeekers,
+  'GET orga/historie': historyList,
+  'POST orga/historie/wiederherstellen': historyRestore,
   'POST me/email': setEmail,
   'POST pin-reset/request': requestReset,
   'POST pin-reset/confirm': confirmReset,
@@ -104,6 +135,10 @@ const plain: Record<string, H> = {
   'POST orga/datenschutz/pinnwand': purgeBoard,
   'POST orga/datenschutz/sensibel': purgeSensitive,
   'POST orga/datenschutz/nachrichten': purgeMessages,
+  'POST orga/datenschutz/automatik': purgeAuto,
+  'GET orga/pruefung': checkCon,
+  'GET orga/ueberblick': overview,
+  'POST orga/pruefung': checkCon,
   'GET orga/rundmail': mailingOverview,
   'POST orga/rundmail': mailingCreate,
   'POST orga/anmeldung/entscheiden': decide,
@@ -157,9 +192,12 @@ const tableActions: Record<string, HId> = {
 };
 
 /** POSTs, nach denen sich die Pinnwand nicht ändert (kein Live-Signal nötig). */
-const QUIET = new Set(['identify', 'name', 'me', 'me/pin', 'me/logout', 'seen', 'market/read', 'dm/read', 'push/subscribe', 'push/unsubscribe', 'push/test', 'me/email', 'pin-reset/request', 'pin-reset/confirm', 'orga/login', 'orga/keys', 'orga/keys/delete', 'orga/keys/show', 'orga/qr', 'konto/login', 'konto/sitzung', 'konto/einrichten', 'konto/einrichten/pruefen', 'konto/vergessen']);
+const QUIET = new Set(['identify', 'name', 'me', 'me/pin', 'me/logout', 'seen', 'market/read', 'dm/read', 'push/subscribe', 'push/unsubscribe', 'push/test', 'push/einstellungen', 'me/email', 'pin-reset/request', 'pin-reset/confirm', 'orga/login', 'orga/keys', 'orga/keys/delete', 'orga/keys/show', 'orga/qr', 'konto/login', 'konto/sitzung', 'konto/einrichten', 'konto/einrichten/pruefen', 'konto/vergessen']);
 
 /** Alles unter /api/c/<kürzel>/… */
+/** Feste Adressen einer Con (für den Test der Demo-Sperrliste). */
+export const conRouteKeys = () => Object.keys(plain);
+
 export async function handleConApi(req: Request, env: Env, url: URL, slug: string, rest: string): Promise<Response> {
   const con = await loadCon(env, slug);
   // Ausgeschaltetes Modul: Adressen antworten nicht (Daten bleiben erhalten)
@@ -228,6 +266,9 @@ async function draftOrga(req: Request, env: Env, con: ConRow) {
 
 async function route(req: Request, env: Env, url: URL, con: ConRow, rest: string): Promise<Response> {
   const isOrgaPath = rest.startsWith('orga/');
+  // Raumplan-Bild: kommt über <img> ohne Zugang mit – auch bei Entwurf und Archiv (nur das Bild, keine Daten)
+  const plan = req.method === 'GET' ? rest.match(/^raumplan\/([0-9a-f-]{36})$/) : null;
+  if (plan) return planImage(env, con, plan[1], url);
   if (con.status === 'draft' && rest !== 'orga/login' && rest !== 'board' && !(await orgaOf(req, env, con)).orga && !(await draftOrga(req, env, con))) throw new ApiError(404, 'Diese Con gibt es nicht.');
   // Archiviert: nur noch der Admin sieht die Con (nur ansehen); alle anderen bekommen den Hinweis, dass sie vorbei ist.
   // Abmelden von Einladungen geht immer (Datenschutz).

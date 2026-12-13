@@ -1,0 +1,312 @@
+import { DEMO_PLAN } from './raumplan-bild';
+import type { Env } from '../env';
+import { gameKey, nameKey } from '../rules';
+import { datePlus, zonedMs } from '../tz';
+import { sha256Hex } from '../crypto';
+import { sealSecret } from '../mailsend';
+import { defaultRegSettings } from '../module/anmeldung/registration';
+
+/**
+ * Demo-Daten: eine laufende Con (gestern bis übermorgen – die Tage wandern mit, die Demo ist also immer „mitten in der Con“)
+ * mit Anmeldungen, Zimmern, Spieltischen, Mitbringspielen, Wünschen, Flohmarkt und Mitteilungen, dazu ein Entwurf fürs nächste Mal.
+ * Erzeugt nur Anweisungen (eine Batch = eine Abfrage, auch im kostenlosen Tarif); keine PIN-Hashes, damit es schnell geht.
+ * Vorbild: tools/testdaten. E-Mails enden auf .invalid – an solche Adressen geht nie eine Mail.
+ */
+export const DEMO_SLUG = 'demo';
+/** Fester Orga-Link der Demo: /c/demo?admin=<DEMO_ORGA_KEY> (die Demo ist ohnehin öffentlich). */
+export const DEMO_ORGA_KEY = 'demo-orga-zum-ausprobieren';
+const TZ = 'Europe/Berlin';
+
+/** Stand der Demo-Daten – erhöhen, wenn neue Funktionen Demo-Daten bekommen: Nach einem Update setzt sich die Demo dann beim
+ *  nächsten Zeitplan-Lauf (alle 20 Minuten) von selbst neu auf, statt erst in der nächsten Nacht. */
+export const DEMO_DATA_VERSION = '0.56';
+
+export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedStatement[]> {
+  const out: D1PreparedStatement[] = [];
+  const add = (sql: string, ...v: unknown[]) => out.push(env.DB.prepare(sql).bind(...v));
+  let seed = 2027;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
+  const chance = (p: number) => rnd() < p;
+  const id = () => crypto.randomUUID();
+
+  const today = new Date(now).toLocaleDateString('sv-SE', { timeZone: TZ });
+  const days = [-1, 0, 1, 2].map(n => datePlus(today, n)), nights = days.slice(0, -1);
+  const C = id(), C2 = id();
+  // Essenszeiten: zeigen die Infos und die Überschneidungs-Hinweise beim Mitspielen und Tisch eröffnen
+  const essen: Record<string, Record<string, string>> = {};
+  days.forEach((d, i) => { essen[d] = { ...(i ? { fruehstueck: '8:30–10:00 Uhr', mittag: '12:30 Uhr' } : {}), ...(i < 3 ? { abend: '18:30–19:30 Uhr' } : {}) }; });
+  // Automatisch löschen (läuft in der Demo nie – die Nacht setzt zurück): zeigt die Löschfristen im Datenschutztext
+  const autoPurge = { sensitive: 3, messages: 14, regs: 90, board: 90 };
+  // Essensplan (welche Mahlzeiten es gibt) und Speiseplan für zwei Abende
+  const mealPlan = Object.fromEntries(days.map((d, i) => [d, [...(i ? ['fruehstueck', 'mittag'] : []), ...(i < 3 ? ['abend'] : [])]]));
+  const menu = { [days[1]]: { abend: { normal: 'Gulasch mit Spätzle', veg: 'Pilzgulasch mit Spätzle', vegan: 'Linsen-Dal mit Reis' } },
+    [days[2]]: { mittag: { normal: 'Lasagne', veg: 'Gemüselasagne', vegan: 'Gemüselasagne (vegan)' } } };
+  // Tisch-Felder: Tisch aus der Liste, Schwierigkeit und „Ich erkläre die Regeln“ (Spielpartner finden)
+  const settings = { boardClosed: false, tableFields: { spot: true, multiDayAll: true, level: true, explains: true, roomPlan: true }, essen, mealPlan, menu, autoPurge, printContact: 'Mia, Jonas oder Lea' };
+  add(`INSERT INTO cons (id, slug, name, subtitle, first_day, last_day, start_time, end_time, time_zone, status, settings, created_ms, rev)
+       VALUES (?, ?, 'Demo-Con', 'Zum Ausprobieren – wird jede Nacht zurückgesetzt', ?, ?, '15:00', '14:00', ?, 'active', ?, ?, 1)`,
+    C, DEMO_SLUG, days[0], days[3], TZ, JSON.stringify(settings), now);
+  const summer = datePlus(today, 180);
+  add(`INSERT INTO cons (id, slug, name, subtitle, first_day, last_day, start_time, end_time, time_zone, status, settings, created_ms, rev)
+       VALUES (?, 'demo-sommer', 'Demo-Con Sommer', 'Entwurf fürs nächste Mal', ?, ?, '16:00', '14:00', ?, 'draft', '{}', ?, 1)`, C2, summer, datePlus(summer, 2), TZ, now);
+
+  // Orga-Link (fester Schlüssel, siehe DEMO_ORGA_KEY)
+  const enc = await sealSecret(env.SETUP_CODE, DEMO_ORGA_KEY, 'orga-link').catch(() => null);
+  add('INSERT INTO orga_keys (key_hash, con_id, label, created_ms, key_enc) VALUES (?, ?, ?, ?, ?)', await sha256Hex(DEMO_ORGA_KEY), C, 'Demo-Orga', now, enc);
+
+  // Anmeldung: offen bis zum letzten Tag, Plätze vergibt die Orga, Verpflegung inklusive, zwei Tarife
+  const rs = {
+    ...defaultRegSettings({ slug: DEMO_SLUG }), enabled: true, closesAt: days[3] + ' 12:00', editUntil: days[3] + ' 12:00', maxDayGuests: 12,
+    infoText: 'Willkommen zur Demo-Con! Hier kannst du alles ausprobieren – Anmeldungen, Zimmer, Tische. Jede Nacht wird alles zurückgesetzt.',
+    privacyText: 'Datenschutz (Beispiel für die Demo)\n\nWir speichern deine Anmeldung nur für die {Con} ({Con-Datum}). Fragen an orga@demo-con.invalid.\n\nWie lange wir speichern\n'
+      + '• Sensible Angaben (Allergien, Ernährungsform, Bemerkung) löschen wir {Löschung sensible Daten}.\n• Private Nachrichten auf der Pinnwand löschen wir {Löschung Nachrichten}.\n'
+      + '• Die übrigen Anmeldedaten löschen wir {Löschung Anmeldedaten}.\n• Pinnwand-Daten löschen wir {Löschung Pinnwand}.\n\nDie Fristen setzt die App aus „Daten nach der Con“ ein.',
+    paymentText: 'Bitte überweise den Betrag an: Demo-Verein, IBAN DE00 0000 0000 0000 0000 00 (nur ein Beispiel – bitte nichts überweisen).',
+    meals: { offered: true, overnight: 'included' as const, dayGuests: 'optional' as const, veg: true, vegan: true },
+    prices: { dayGuest: 1000, dayGuestMeals: 2200, night: 0, nightMeals: 0 },
+    tariffs: [{ id: 'kind', label: 'Kind 6–13 Jahre', kind: 'percent' as const, amount: 50, per: 'unit' as const, hint: '' },
+      { id: 'verein', label: 'Vereinsmitglied', kind: 'fixed' as const, amount: 500, per: 'unit' as const, hint: 'Bitte die Mitgliedsnummer unten bei „Bemerkung an die Orga“ angeben' }],
+  };
+  add('INSERT OR REPLACE INTO reg_settings (con_id, data, updated_ms) VALUES (?, ?, ?)', C, JSON.stringify(rs), now);
+  const TYPES = [{ name: 'Einzelzimmer', short: 'EZ', beds: 1, price: 5200, rooms: 5 }, { name: 'Doppelzimmer', short: 'DZ', beds: 2, price: 4200, rooms: 6 },
+    { name: 'Mehrbettzimmer', short: 'MBZ', beds: 4, price: 3200, rooms: 3 }];
+  const lodg: { id: string; type: string; beds: number; left: number; label: string }[] = [];
+  const typeIds = TYPES.map((t, i) => {
+    const tid = id();
+    add('INSERT INTO lodging_types (id, con_id, name, short, beds, price_night, price_night_meals, sort) VALUES (?, ?, ?, ?, ?, ?, 0, ?)', tid, C, t.name, t.short, t.beds, t.price, i);
+    for (let n = 1; n <= t.rooms; n++) {
+      const l = { id: id(), type: tid, beds: t.beds, left: t.beds, label: t.short + ' ' + n };
+      lodg.push(l);
+      add('INSERT INTO lodgings (id, con_id, type_id, label, label_key, sort, beds) VALUES (?, ?, ?, ?, ?, ?, NULL)', l.id, C, tid, l.label, nameKey(l.label), n);
+    }
+    return tid;
+  });
+
+  // Personen und Anmeldungen
+  const FIRST = ['Anna', 'Ben', 'Clara', 'David', 'Eva', 'Felix', 'Greta', 'Hannes', 'Ida', 'Jonas', 'Katrin', 'Lukas', 'Mara', 'Niklas', 'Olga', 'Paul', 'Rieke', 'Simon',
+    'Tanja', 'Ulf', 'Vera', 'Wolfgang', 'Yvonne', 'Zeno', 'Bettina', 'Carsten', 'Doris', 'Emil', 'Frieda', 'Gregor', 'Heike', 'Igor', 'Jana', 'Kai', 'Lena', 'Moritz'];
+  const LAST = ['Albers', 'Brandt', 'Conrad', 'Dietz', 'Ebert', 'Fuchs', 'Graf', 'Hoffmann', 'Jansen', 'Keller', 'Lorenz', 'Möller', 'Nowak', 'Otto', 'Peters', 'Roth', 'Sauer', 'Thiele', 'Vogt', 'Winter'];
+  const WOMEN = new Set(['Anna', 'Clara', 'Eva', 'Greta', 'Ida', 'Katrin', 'Mara', 'Olga', 'Rieke', 'Tanja', 'Vera', 'Yvonne', 'Bettina', 'Doris', 'Frieda', 'Heike', 'Jana', 'Lena']);
+  const NICKS = ['Würfelkönig', 'Meeple', 'Kniffel', 'Joker', 'Strategin'];
+  type P = { id: string; first: string; last: string; board: string; key: string; nick: string; stay: 'night' | 'day'; days: string[]; type: string | null; lodging: string | null; boardId?: string; tariff: string | null };
+  type G = { id: string; ref: number; persons: P[]; status: string; paid: boolean; helper: boolean; email: string; amount: number; note: string };
+  const taken = new Set<string>(); let fi = 0;
+  const person = (stay: P['stay'], pDays: string[], typeIdx = -1): P => {
+    const first = FIRST[fi++ % FIRST.length]; let last: string, key: string;
+    do { last = pick(LAST); key = nameKey(first + ' ' + last.slice(0, 2) + '.'); } while (taken.has(key));
+    taken.add(key);
+    return { id: id(), first, last, board: first + ' ' + last.slice(0, 2) + '.', key, nick: chance(0.15) ? pick(NICKS) : '', stay, days: pDays,
+      type: stay === 'night' ? typeIds[typeIdx >= 0 ? typeIdx : Math.floor(rnd() * 3)] : null, lodging: null, tariff: null };
+  };
+  const regs: G[] = []; let ref = 0;
+  const NOTES = ['Komme erst gegen 21 Uhr.', 'Bringe meinen Tisch-Organizer mit.', 'Kann beim Aufbau helfen.', ''];
+  const reg = (ps: P[], status: string) => {
+    const amount = ps.reduce((a, p) => {
+      const base = p.stay === 'night' ? p.days.length * TYPES[typeIds.indexOf(p.type!)].price : p.days.length * rs.prices.dayGuest;
+      return a + (p.tariff === 'kind' ? Math.round(base / 2) : p.tariff === 'verein' ? Math.max(0, base - 500 * p.days.length) : base);
+    }, 0);
+    const email = (ps[0].first + '.' + ps[0].last).toLowerCase().replace(/ö/g, 'oe').replace(/[^a-z.]/g, '') + '@demo.invalid';
+    const g: G = { id: id(), ref: ++ref, persons: ps, status, paid: false, helper: false, email, amount, note: chance(0.3) ? pick(NOTES) : '' };
+    regs.push(g); return g;
+  };
+  const SIZES = [1, 2, 1, 3, 2, 1, 2, 1, 4, 1, 2, 1, 1, 2];
+  SIZES.forEach((size, i) => {
+    const pNights = i % 5 === 4 ? nights.slice(1) : nights, ps: P[] = [];
+    const typeIdx = size >= 3 ? 2 : size === 2 ? 1 : i % 3 === 0 ? 0 : -1;
+    for (let k = 0; k < size; k++) ps.push(person('night', pNights, typeIdx));
+    if (size >= 3) { ps[size - 1].tariff = 'kind'; }
+    if (i % 4 === 1) ps[0].tariff = 'verein';
+    reg(ps, 'x');
+  });
+  for (let i = 0; i < 7; i++) reg([person('day', i % 3 === 0 ? [days[1], days[2]] : [days[1 + (i % 2)]])], 'x');
+  regs.forEach((g, i) => { g.status = i % 4 === 3 ? 'pending' : 'confirmed'; });
+  const conf = regs.filter(g => g.status === 'confirmed');
+  conf.forEach((g, i) => { g.paid = i % 5 !== 4; });
+  conf.filter(g => g.persons.length === 1).slice(0, 2).forEach(g => { g.helper = true; g.paid = false; g.amount = 0; });
+  reg([person('night', nights)], 'waitlist'); reg([person('night', nights, 1)], 'waitlist'); reg([person('day', [days[2]])], 'cancelled');
+  // Zimmer: Zugesagte mit Übernachtung bekommen ein Zimmer ihrer Art (Gruppen zusammen), ein paar bleiben offen
+  for (const g of conf) {
+    const ps = g.persons.filter(p => p.stay === 'night');
+    if (!ps.length || chance(0.15)) continue;
+    const room = lodg.find(l => l.type === ps[0].type && l.left >= ps.length);
+    if (room) { ps.forEach(p => { p.lodging = room.id; }); room.left -= ps.length; }
+  }
+  const boardPeople = conf.filter(g => g.paid || g.helper).flatMap(g => g.persons);
+  for (const p of boardPeople) {
+    p.boardId = id();
+    add('INSERT INTO people (id, con_id, name, name_key, nickname, created_ms, first_name, last_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', p.boardId, C, p.board, p.key, p.nick, now, p.first, p.last);
+  }
+  for (const g of regs) {
+    const created = now - Math.floor((3 + rnd() * 25) * 864e5), statusMs = created + 864e5, paidMs = g.paid ? created + 3 * 864e5 : null;
+    add(`INSERT INTO registrations (id, con_id, ref_no, email, token_hash, status, note, orga_note, amount, amount_override, paid_ms, invite_ok, consent_ms, created_ms, updated_ms, status_ms, access_sent_ms, helper)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+      g.id, C, g.ref, g.email, 'demo-' + g.id, g.status, g.note, g.helper ? 'Hilft beim Auf- und Abbau.' : '', g.amount, g.helper ? 0 : null, paidMs,
+      created, created, created, g.status === 'pending' ? created : statusMs, g.paid || g.helper ? statusMs : null, g.helper ? 1 : 0);
+    g.persons.forEach((p, i) => add(`INSERT INTO registrants (id, registration_id, con_id, sort, first_name, last_name, nickname, stay, days, lodging_type_id, lodging_id, meals, diet, allergies, roommate_wish, person_id, minor, guardian, gender, smoker, tariff_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+      p.id, g.id, C, i, p.first, p.last, p.nick, p.stay, JSON.stringify(p.days), p.type, p.lodging, chance(0.15) ? 'veg' : chance(0.06) ? 'vegan' : 'normal',
+      chance(0.08) ? 'Erdnüsse' : '', p.boardId ?? null, p.tariff === 'kind' ? 1 : 0, p.tariff === 'kind' ? g.persons[0].first + ' ' + g.persons[0].last : '',
+      p.stay === 'night' ? (WOMEN.has(p.first) ? 'w' : 'm') : '', p.stay === 'night' ? (chance(0.15) ? 'ja' : 'nein') : '', p.tariff ?? ''));
+  }
+
+  // Räume, Tische, Partien (jede Partie an einem freien Tisch)
+  const ROOMS = ['Saal', 'Kaminzimmer', 'Wintergarten'], SPOTS = ['1', '2', '3', '4', '5', '6', 'Großer Tisch'];
+  const roomIds = ROOMS.map(() => id());
+  ROOMS.forEach((r, i) => add('INSERT INTO rooms (id, con_id, name, name_key, hint, sort) VALUES (?, ?, ?, ?, ?, ?)', roomIds[i], C, r, nameKey(r), i === 2 ? 'ruhig' : '', i));
+  // Raum je Tisch (Raumübersicht): Saal 1, 2 und der große Tisch, Kaminzimmer 3 und 4, Wintergarten 5 und 6
+  const SPOT_ROOM: Record<string, string> = { '1': 'Saal', '2': 'Saal', 'Großer Tisch': 'Saal', '3': 'Kaminzimmer', '4': 'Kaminzimmer', '5': 'Wintergarten', '6': 'Wintergarten' };
+  // Raumplan (für Fortgeschrittene): nur der Saal hat ein Bild, darauf stehen 1, 2 und der große Tisch
+  const XY: Record<string, [number, number]> = { '1': [0.27, 0.36], '2': [0.27, 0.70], 'Großer Tisch': [0.63, 0.55] };
+  SPOTS.forEach((s, i) => add('INSERT INTO table_spots (id, con_id, name, name_key, hint, sort, room, x, y) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id(), C, s, nameKey(s),
+    s === 'Großer Tisch' ? 'bis 8 Personen' : '', i, SPOT_ROOM[s], XY[s]?.[0] ?? null, XY[s]?.[1] ?? null));
+  add('INSERT INTO room_plans (con_id, room_id, image, type, w, h, rev) VALUES (?, ?, ?, ?, ?, ?, ?)', C, roomIds[0],
+    Uint8Array.from(atob(DEMO_PLAN.b64), c => c.charCodeAt(0)), DEMO_PLAN.type, DEMO_PLAN.w, DEMO_PLAN.h, now);
+  const GAMES: [string, number, number][] = [['Azul', 4, 45], ['Die Burgen von Burgund', 4, 90], ['Flügelschlag', 5, 75], ['Brass: Birmingham', 4, 150], ['Codenames', 8, 30],
+    ['Cascadia', 4, 45], ['Terraforming Mars', 5, 150], ['Heat', 6, 60], ['Arche Nova', 4, 150], ['Just One', 7, 30], ['Spirit Island', 4, 120], ['Carcassonne', 5, 45], ['Dune: Imperium', 4, 120]];
+  const SLOTS: string[][] = [['19:30', '19:30', '20:00', '20:30'], ['10:00', '10:00', '10:30', '14:00', '15:30', '17:00', '17:00', '17:30', '20:00', '20:00', '20:15'],
+    ['10:00', '10:00', '13:30', '16:00', '16:30', '20:00', '20:00', '20:30', '21:00'], ['10:00', '10:00', '10:30']];
+  const LEVEL: Record<string, string> = { 'Azul': 'leicht', 'Codenames': 'leicht', 'Cascadia': 'leicht', 'Just One': 'leicht', 'Carcassonne': 'leicht', 'Die Burgen von Burgund': 'mittel',
+    'Flügelschlag': 'mittel', 'Heat': 'mittel', 'Dune: Imperium': 'mittel', 'Brass: Birmingham': 'schwer', 'Terraforming Mars': 'schwer', 'Arche Nova': 'schwer', 'Spirit Island': 'schwer' };
+  const tbl: { tid: string; day: string; start: number; game: string; max: number; host: typeof boardPeople[number]; players: typeof boardPeople; room: string; spot: string }[] = [];
+  const busyUntil = new Map<string, number>();
+  let gi = 0;
+  days.forEach((day, di) => SLOTS[di].forEach(clock => {
+    const [game, max, dur] = GAMES[gi++ % GAMES.length], here = boardPeople.filter(p => p.stay === 'night' || p.days.includes(day));
+    if (here.length < 3) return;
+    const start = zonedMs(day, clock, TZ), spot = SPOTS.find(s => (busyUntil.get(s) ?? 0) <= start && (max < 8 || s === 'Großer Tisch')) ?? '';
+    if (spot) busyUntil.set(spot, start + dur * 60e3);
+    const host = pick(here), others = here.filter(p => p !== host).sort(() => rnd() - 0.5);
+    const fill = Math.min(others.length, max - 1, Math.max(1, Math.round((max - 1) * (0.4 + rnd() * 0.7))));
+    const players = others.slice(0, fill), wait = fill === max - 1 && chance(0.6) ? others.slice(fill, fill + 1 + Math.floor(rnd() * 2)) : [];
+    const tid = id(), room = spot ? SPOT_ROOM[spot] : max >= 8 ? 'Saal' : pick(ROOMS);
+    const explains = chance(0.45);
+    add(`INSERT INTO game_tables (id, con_id, day, clock, start_ms, duration_min, game, room, spot, extra, max_players, host_id, co_lead, description, status, created_ms, level, explains)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '', ?, 'open', ?, ?, ?)`, tid, C, day, clock, start, dur, game, room, spot, max, host.boardId,
+      explains ? 'Erklärung inklusive, Neulinge willkommen.' : '', now, LEVEL[game] ?? '', explains ? 1 : 0);
+    tbl.push({ tid, day, start, game, max, host, players, room, spot });
+    add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'player', '', 'self', ?)", id(), tid, host.boardId, now);
+    players.forEach((p, i) => add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'player', '', 'self', ?)", id(), tid, p.boardId, now + 1 + i));
+    wait.forEach((p, i) => add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'wait', '', 'self', ?)", id(), tid, p.boardId, now + 100 + i));
+    add("INSERT INTO activity (con_id, table_id, action, person, actor, details, game, at_ms) VALUES (?, ?, 'eroeffnet', ?, ?, ?, ?, ?)",
+      C, tid, host.board, host.board, [day + ' ' + clock, room, spot && 'Tisch ' + spot, max + ' Plätze · spielt mit'].filter(Boolean).join(' · '), game, now);
+  }));
+  // Spielpartner: „Ich suche eine Runde“ – heute Abend, morgen und übermorgen; eine Person mit zwei Zeiten, zwei mit eigener Spielart
+  const seekers: [number, number, string, string, string, string, string, number, number][] = [
+    [3, 2, '10:00', '17:00', '["Koop","Familie"]', '', 'leicht', 1, 1], [3, 3, '10:00', '13:00', '["Familie"]', 'gern etwas Kurzes vor der Abreise', '', 1, 0],
+    [5, 2, '14:00', '22:00', '["Strategie"]', '', 'schwer', 0, 0], [7, 1, '18:00', '23:30', '["Party","Kartenspiel"]', 'Bluffspiele', '', 0, 2],
+    [9, 2, '19:00', '01:00', '["Strategie","Würfelspiel"]', 'Worker Placement', 'mittel', 0, 0]];
+  seekers.forEach(([i, di, from, until, kinds, kindText, level, explain, extra]) => {
+    const p = boardPeople[i]; if (!p) return;
+    const f = zonedMs(days[di], from, TZ); let u = zonedMs(days[di], until, TZ); if (u <= f) u += 24 * 3600e3;
+    add('INSERT INTO runde_gesucht (id, con_id, person_id, from_ms, until_ms, dur_min, kinds, kind_text, level, explain, extra, created_ms) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)',
+      id(), C, p.boardId, f, u, kinds, kindText, level, explain, extra, now - 2 * 3600e3);
+  });
+  // … und eine Einladung: ein Tisch morgen in der Zeit der ersten Suchenden, mit freiem Platz
+  const seeker0 = boardPeople[3], inv = seeker0 && tbl.find(t => t.day === days[2] && t.start >= zonedMs(days[2], '10:00', TZ) && t.start < zonedMs(days[2], '17:00', TZ)
+    && t.players.length + 1 < t.max && t.host !== seeker0 && !t.players.includes(seeker0));
+  if (inv) {
+    add('INSERT INTO runde_einladung (table_id, person_id, con_id, at_ms) VALUES (?, ?, ?, ?)', inv.tid, seeker0.boardId, C, now - 3600e3);
+    add('INSERT INTO direct_messages (id, con_id, from_id, to_id, topic, text, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?)', id(), C, inv.host.boardId, seeker0.boardId, 'Einladung: ' + inv.game,
+      'Hast du Lust auf ' + inv.game + '? Morgen ' + new Date(inv.start).toLocaleTimeString('de-DE', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }) + ' · ' + [inv.room, inv.spot && 'Tisch ' + inv.spot].filter(Boolean).join(' · ')
+        + ' – noch ' + (inv.max - inv.players.length - 1) + ' frei. Auf der Pinnwand beim Tisch „Mitspielen“ tippen.', now - 3600e3);
+  }
+  // Tisch-Chats an den ersten Tischen von heute
+  const CHAT = [['Ich bringe die Erweiterung mit, okay?', 'Klar, gern!'], ['Wir fangen pünktlich an – bitte 5 Minuten vorher da sein.', 'Bin schon im Raum.'],
+    ['Kann jemand die Regeln erklären? Ich spiele es zum ersten Mal.', 'Mache ich, keine Sorge.']];
+  tbl.filter(t => t.day === days[1] && t.players.length).slice(0, 3).forEach((t, k) => CHAT[k].forEach((text, j) =>
+    add('INSERT INTO table_messages (id, table_id, person_id, text, created_ms) VALUES (?, ?, ?, ?, ?)', id(), t.tid, (j ? t.host : t.players[0]).boardId, text, now - (90 - k * 20 - j * 5) * 60e3)));
+  // Ein Dauerspiel über die ganze Con
+  const bingo = id(), bingoHost = boardPeople[0];
+  add(`INSERT INTO game_tables (id, con_id, day, clock, start_ms, duration_min, game, room, spot, extra, max_players, host_id, co_lead, description, status, created_ms, multi_day)
+       VALUES (?, ?, ?, '18:00', ?, ?, 'Kennenlern-Bingo', 'Saal', '', '', 30, ?, '', 'Finde Leute, auf die die Felder passen – Auflösung am Sonntag beim Frühstück.', 'open', ?, 1)`,
+    bingo, C, days[0], zonedMs(days[0], '18:00', TZ), Math.round((zonedMs(days[3], '10:00', TZ) - zonedMs(days[0], '18:00', TZ)) / 60e3), bingoHost.boardId, now);
+  boardPeople.slice(0, 9).forEach((p, i) => add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'player', '', 'self', ?)", id(), bingo, p.boardId, now + i));
+
+  // Mitbringspiele mit „Will ich spielen“, Wunschspiele, Flohmarkt, Mitteilungen
+  const BRING = ['Root', 'Everdell', 'Scythe', 'Patchwork', 'Splendor', 'Hanabi', 'Concordia', 'Orléans', 'Great Western Trail', 'Die Crew', 'Lost Ruins of Arnak', 'Mysterium'];
+  const bringers = boardPeople.slice().sort(() => rnd() - 0.5).slice(0, 6);
+  BRING.forEach((title, i) => {
+    const p = bringers[i % bringers.length], k = gameKey(title);
+    add('INSERT INTO brought_games (id, con_id, person_id, title, title_key, lendable, note, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id(), C, p.boardId, title, k, chance(0.5) ? 1 : 0, chance(0.3) ? 'mit Erweiterung' : '', now);
+    boardPeople.filter(x => x !== p && chance(0.15)).forEach(fan => add('INSERT OR IGNORE INTO game_interest (con_id, title_key, person_id, created_ms) VALUES (?, ?, ?, ?)', C, k, fan.boardId, now));
+  });
+  const WISHES: [string, number][] = [['Brass: Lancashire', 6], ['Gloomhaven: Die Pranken des Löwen', 4], ['Twilight Imperium', 3], ['Ticket to Ride Legacy', 2], ['Flamecraft', 1]];
+  WISHES.forEach(([title, votes], i) => {
+    const k = gameKey(title), fans = boardPeople.slice(i * 2, i * 2 + votes + 1);
+    add('INSERT INTO game_wishes (con_id, title_key, title, person_id, created_ms) VALUES (?, ?, ?, ?, ?)', C, k, title, fans[0].boardId, now - i * 3600e3);
+    fans.forEach(f => add('INSERT OR IGNORE INTO game_interest (con_id, title_key, person_id, created_ms) VALUES (?, ?, ?, ?)', C, k, f.boardId, now));
+  });
+  const MARKET: [string, string, string, string][] = [['Village (mit Erweiterung)', '20 €', 'gut', 'available'], ['Istanbul', '15 €', 'wie neu', 'reserved'], ['Kingdomino', '8 €', 'bespielt', 'sold'],
+    ['Pandemic Legacy Season 1', 'VB', 'gespielt, komplett', 'available'], ['Sleeves, 300 Stück', '5 €', 'neu', 'available'], ['Russian Railroads', 'Tausch', 'gut', 'available']];
+  MARKET.forEach(([title, price, cond, status], i) => {
+    const mid = id(), seller = boardPeople[(i * 3) % boardPeople.length], buyer = boardPeople[(i * 3 + 1) % boardPeople.length];
+    add(`INSERT INTO market_items (id, con_id, seller_id, title, price, condition, note, status, buyer_id, created_ms, updated_ms) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+      mid, C, seller.boardId, title, price, cond, status, status === 'available' ? null : buyer.boardId, now, now);
+    // Flohmarkt-Nachrichten: Anfrage und Antwort bei reserviert, eine offene Anfrage bei einem verfügbaren Angebot
+    const chat: [typeof seller, string][] = status === 'reserved' ? [[buyer, 'Ich nehme es gern – kann ich morgen beim Frühstück bar zahlen?'], [seller, 'Ja, passt. Ich lege es dir zurück.']]
+      : i === 0 ? [[buyer, 'Ist die Erweiterung komplett? Dann würde ich es nehmen.']] : [];
+    chat.forEach(([from, text], k) => add('INSERT INTO market_messages (id, item_id, buyer_id, from_id, text, created_ms) VALUES (?, ?, ?, ?, ?, ?)', id(), mid, buyer.boardId, from.boardId, text, now - (120 - k * 30) * 60e3));
+  });
+  // Direktnachrichten zwischen Teilnehmenden (Anlass wie auf der Pinnwand)
+  const DM: [number, number, string, string][] = [[1, 2, 'Spiel: Root', 'Bringst du Root mit? Ich würde es gern mal ausprobieren.'], [2, 1, 'Spiel: Root', 'Ja, liegt im Kofferraum. Heute Abend?'],
+    [4, 6, 'Runde gesucht', 'Wir sind morgen ab 14 Uhr zu dritt für Brass – magst du dazukommen?']];
+  DM.forEach(([a, b, topic, text], k) => { const fa = boardPeople[a], tb = boardPeople[b]; if (fa && tb) add('INSERT INTO direct_messages (id, con_id, from_id, to_id, topic, text, created_ms, read_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    id(), C, fa.boardId, tb.boardId, topic, text, now - (300 - k * 40) * 60e3, k < 2 ? now - (280 - k * 40) * 60e3 : null); });
+
+  // Essen: Frage bei der Anmeldung (Mittag am Abreisetag) mit Antworten, dazu eine Pizza-Abfrage auf der Pinnwand (gestern vorbei, morgen offen)
+  const qId = id(), qSlot = id();
+  add('INSERT INTO meal_polls (id, con_id, title, active, open_from_ms, diets, note, created_ms, signup, edit_until_ms) VALUES (?, ?, ?, 1, 0, ?, ?, ?, 1, ?)',
+    qId, C, 'Mittag am Abreisetag', 'veg,vegan', 'Manche reisen früher ab – so wissen wir, wie viele mittags noch da sind.', now - 30 * 864e5, zonedMs(days[2], '18:00', TZ));
+  add('INSERT INTO meal_slots (id, poll_id, day, meal, deadline_ms) VALUES (?, ?, ?, ?, ?)', qSlot, qId, days[3], 'mittag', zonedMs(days[2], '18:00', TZ));
+  regs.flatMap(g => g.persons).filter(p => p.stay === 'night').forEach(p => add('UPDATE registrants SET meal_answers = ? WHERE id = ?', JSON.stringify({ [qSlot]: chance(0.7) }), p.id));
+  const pz = id(), pzSlots = [[days[0], zonedMs(days[0], '14:00', TZ)], [days[2], zonedMs(days[2], '12:00', TZ)]].map(([d, dl]) => ({ id: id(), day: d as string, dl: dl as number }));
+  add('INSERT INTO meal_polls (id, con_id, title, active, open_from_ms, diets, note, created_ms) VALUES (?, ?, ?, 1, 0, ?, ?, ?)',
+    pz, C, 'Pizza statt Abendessen', 'veg,vegan', 'Wir bestellen gemeinsam beim Italiener um die Ecke – wer lieber Pizza möchte, trägt sich ein.', now - 2 * 864e5);
+  pzSlots.forEach(sl => add('INSERT INTO meal_slots (id, poll_id, day, meal, deadline_ms) VALUES (?, ?, ?, ?, ?)', sl.id, pz, sl.day, 'abend', sl.dl));
+  boardPeople.filter(() => chance(0.35)).forEach((p, k) => {
+    add('INSERT INTO meal_entries (poll_id, person_id, diet, note, updated_ms) VALUES (?, ?, ?, ?, ?)', pz, p.boardId, k % 4 === 1 ? 'veg' : 'normal', k === 2 ? 'ohne Oliven bitte' : '', now - 864e5);
+    pzSlots.filter((_, j) => j === 0 || chance(0.6)).forEach(sl => add('INSERT INTO meal_choices (slot_id, person_id, created_ms) VALUES (?, ?, ?)', sl.id, p.boardId, now - 864e5));
+  });
+  add('INSERT INTO messages (id, con_id, text, created_ms) VALUES (?, ?, ?, ?)', id(), C, 'Willkommen zur Demo-Con! 🎲 Schau dich in Ruhe um – jede Nacht wird alles zurückgesetzt.', now - 7200e3);
+  add('INSERT INTO messages (id, con_id, text, created_ms) VALUES (?, ?, ?, ?)', id(), C, 'Das Abendessen gibt es heute um 18:30 im Wintergarten.', now - 1800e3);
+  // Programm der Orga: steht in Infos, „Mein Plan“ und im Kalender-Abo
+  const prog = (d: string, from: string, to: string, title: string, room: string, note: string) => {
+    const s = zonedMs(d, from, TZ); let e = zonedMs(d, to, TZ); if (e <= s) e = zonedMs(datePlus(d, 1), to, TZ);
+    add('INSERT INTO programme (id, con_id, title, day, start_ms, end_ms, room, note, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id(), C, title, d, s, e, room, note, now);
+  };
+  prog(days[0], '17:00', '17:30', 'Begrüßung', 'Saal', 'Kurz das Wichtigste: Räume, Essen, Pinnwand');
+  prog(days[1], '20:00', '22:00', 'Kneipenquiz', 'Wintergarten', 'Teams bis 6 Personen – Anmeldung am Orga-Tisch');
+  prog(days[2], '10:00', '13:00', 'Azul-Turnier', 'Saal', '');
+  prog(days[2], '23:00', '01:00', 'Werwolf-Nacht', 'Keller', '');
+  // Kennzahlen zweier früherer (schon gelöschter) Cons – zeigen Startseite › Einstellungen › Kennzahlen und den Vergleich
+  const pastCon = (key: string, name: string, back: number, f: number) => {
+    const past = datePlus(today, -back), pd = [0, 1, 2, 3].map(n => datePlus(past, n)), n = (x: number) => Math.round(x * f);
+    const heat: Record<string, number> = {};
+    pd.slice(0, 3).forEach((d, i) => { for (let h = 10; h < 24; h++) heat[d + ' ' + h] = n((h >= 14 && h <= 21 ? 30 : 12) * (i === 1 ? 1.3 : 1) + (h % 3) * 2); });
+    const ms = now - (back - 65) * 864e5;
+    add(`INSERT INTO con_kennzahlen (con_id, con_name, slug, first_day, last_day, time_zone, regs, regs_ms, board, board_ms, updated_ms) VALUES (?, ?, ?, ?, ?, 'Europe/Berlin', ?, ?, ?, ?, ?)`,
+      key, name, key, pd[0], pd[3], JSON.stringify({ v: 1, persons: n(64), overnight: n(51), dayGuests: n(13), registrations: n(41), beds: n(56) + 4, roomUse: f < 0.33 ? 82 : 87,
+        perDay: Object.fromEntries(pd.map((d, i) => [d, n([38, 60, 58, 44][i])])), perWeek: [4, 6, 3, 5, 9, 2, 0, 1, 7, '<3'].map(x => typeof x === 'number' && x >= 3 ? n(x) : x) }), ms,
+      JSON.stringify({ v: 1, tables: n(142), withPlayers: n(137), full: n(96), seats: n(571), people: n(63), heat, rooms: { Saal: n(96.5), Wintergarten: n(61), Kaminzimmer: n(38.5) },
+        games: [{ game: 'Kneipenquiz', tables: 4, players: n(48), want: 0 }, { game: 'Azul', tables: n(9), players: n(21), want: 6 }, { game: 'Clocktower', tables: 3, players: n(30), want: 11 },
+          { game: 'Cascadia', tables: n(7), players: n(17), want: 4 }, { game: 'Ark Nova', tables: n(5), players: n(12), want: 9 }, { game: 'Splendor', tables: n(6), players: n(14), want: '<3' }],
+        waitlist: { joined: n(38), promoted: n(21), longest: 5 } }), ms, ms);
+  };
+  // Änderungshistorie (Verwaltung › Con › Änderungshistorie): drei Einstellungen mit Vorher/Nachher – „nachher“ ist der jetzige Stand,
+  // „Wiederherstellen“ geht also ohne Rückfrage
+  const hist = (hAgo: number, kind: string, actor: string, area: string, action: string, detail: string, before: object, after: object) =>
+    add(`INSERT INTO audit_log (ms, actor_kind, actor, con_id, con_name, area, action, detail, undo) VALUES (?, ?, ?, ?, 'Demo-Con', ?, ?, ?, ?)`,
+      now - hAgo * 3600e3, kind, actor, C, area, action, detail, JSON.stringify({ kind: area === 'Pinnwand' ? 'places' : 'con', before, after }));
+  hist(50, 'orga', 'Orga-Link „Theke“', 'Con', 'Con-Einstellungen gespeichert', 'Untertitel: „Zum Ausprobieren“ → „Zum Ausprobieren – wird jede Nacht zurückgesetzt“',
+    { 'col.subtitle': 'Zum Ausprobieren' }, { 'col.subtitle': 'Zum Ausprobieren – wird jede Nacht zurückgesetzt' });
+  const rooms = (hint3: string) => ROOMS.map((r, i) => ({ id: roomIds[i], name: r, hint: i === 2 ? hint3 : '' }));
+  hist(26, 'admin', 'mia', 'Pinnwand', 'Raumliste gespeichert', '', { rooms: rooms('') }, { rooms: rooms('ruhig') });
+  hist(3, 'orga', 'Orga-Link „Küche“', 'Con', 'Con-Einstellungen gespeichert', 'Ansprechpersonen (Aushang): „Mia oder Jonas“ → „Mia, Jonas oder Lea“',
+    { 'set.printContact': 'Mia oder Jonas' }, { 'set.printContact': 'Mia, Jonas oder Lea' });
+
+  // passend zur Größe der Demo-Con: langsam gewachsen
+  pastCon('demo-vorjahr', 'Demo-Con (Vorjahr)', 365, 0.36);
+  pastCon('demo-vor-zwei-jahren', 'Demo-Con (vor zwei Jahren)', 730, 0.3);
+  return out;
+}

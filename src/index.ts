@@ -1,15 +1,21 @@
 import type { Env } from './env';
 import { handleApi } from './api';
+import { calendarFeed } from './module/pinnwand/programm';
 import { errorResponse } from './http';
+import { langOf, t, type Lang } from './i18n/i18n';
 import { processInvites, processReminders } from './module/einladungen/invites';
 import { scheduledModules } from './modules';
+import { kickAllReminders } from './module/pinnwand/benachrichtigungen';
+import { pruneSeeks } from './module/spielpartner/runde';
 import { logSystem } from './module/protokoll/protokoll';
 import { processMailings } from './module/rundmail/rundmail';
 import { processAccess } from './module/konten/accounts';
 import { autoArchive, autoDeleteArchived } from './con';
+import { autoPurge } from './purge';
 import { iconSvg, palette, themeCss, themeOf } from './theme';
 import { modulesOf } from './modulkatalog';
 import { type ConRow, boardClosed } from './con';
+import { isDemo, withDemoBadge } from './demo/demo-basis';
 
 export { ConHub } from './module/pinnwand/hub';
 
@@ -32,13 +38,13 @@ function secured(res: Response): Response {
 }
 
 /** Seite für eine Con-Adresse, die es nicht gibt (Tippfehler, gelöschte Con). */
-function notFoundPage(): Response {
-  const html = '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">' +
-    '<title>Con nicht gefunden</title><link rel="stylesheet" href="/style.css"></head><body>' +
+function notFoundPage(lang: Lang): Response {
+  const html = '<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">' +
+    '<title>' + t('Con nicht gefunden', lang) + '</title><link rel="stylesheet" href="/style.css"></head><body>' +
     '<main style="max-width:520px;margin:12vh auto;padding:28px 16px;text-align:center;display:grid;gap:14px">' +
-    '<div style="font-size:48px" aria-hidden="true">🔍</div><h1 style="margin:0;font-size:24px">Diese Con gibt es nicht</h1>' +
-    '<p class="help" style="margin:0">Vielleicht ist die Adresse vertippt, oder die Con wurde gelöscht. Auf der Startseite stehen alle aktuellen Cons.</p>' +
-    '<a class="btn btn-primary" href="/" style="justify-self:center">Zur Startseite</a></main></body></html>';
+    '<div style="font-size:48px" aria-hidden="true">🔍</div><h1 style="margin:0;font-size:24px">' + t('Diese Con gibt es nicht', lang) + '</h1>' +
+    '<p class="help" style="margin:0">' + t('Vielleicht ist die Adresse vertippt, oder die Con wurde gelöscht. Auf der Startseite stehen alle aktuellen Cons.', lang) + '</p>' +
+    '<a class="btn btn-primary" href="/" style="justify-self:center">' + t('Zur Startseite', lang) + '</a></main></body></html>';
   return new Response(html, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
 }
 async function conManifest(env: Env, slug: string): Promise<Response> {
@@ -47,7 +53,7 @@ async function conManifest(env: Env, slug: string): Promise<Response> {
   return new Response(JSON.stringify({
     id: start, name, short_name: name.length > 12 ? 'Pinnwand' : name, start_url: start, scope: start, display: 'standalone', lang: 'de',
     background_color: '#0d1511', theme_color: palette(themeOf(themeFrom(c?.settings))).base,
-    icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
+    icons: [{ src: (isDemo(env) ? '/demo-icon-192.png' : '/icon-192.png'), sizes: '192x192', type: 'image/png' }, { src: (isDemo(env) ? '/demo-icon-512.png' : '/icon-512.png'), sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
   }), { headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-cache' } });
 }
 
@@ -62,9 +68,12 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
       try { return await handleApi(req, { ...env, CTX: ctx, ORIGIN: url.origin }); }
-      catch (e) { return errorResponse(e); }
+      catch (e) { return errorResponse(e, await langOf(req, env)); }
     }
     // Pinnwand einer Con: /c/<kürzel> liefert immer dieselbe Seite (con.html); sie liest das Kürzel aus der Adresse.
+    // Kalender-Abo einer Person (geheimer Schlüssel in der Adresse)
+    const ck = url.pathname.match(/^\/c\/([a-z0-9-]{3,40})\/kalender\/([A-Za-z0-9_-]{20,80})\.ics$/);
+    if (ck) return calendarFeed(env, url.origin, ck[1], ck[2]);
     const cm = url.pathname.match(/^\/c\/([a-z0-9-]{3,40})\/manifest\.webmanifest$/);
     if (cm) return conManifest(env, cm[1]);
     // Farbschema der Con: Symbol (Logo/Favicon) und CSS, für Live-Wechsel nach dem Speichern auch einzeln abrufbar
@@ -72,7 +81,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     if (ca) {
       const t = url.searchParams.get('t') ? themeOf(url.searchParams.get('t')) : await conTheme(env, ca[1]);
       const svg = ca[2] === 'icon.svg';
-      return new Response(svg ? iconSvg(t) : themeCss(t), { headers: {
+      return new Response(svg ? (isDemo(env) ? withDemoBadge(iconSvg(t)) : iconSvg(t)) : themeCss(t), { headers: {
         'content-type': svg ? 'image/svg+xml' : 'text/css; charset=utf-8',
         'cache-control': url.searchParams.get('t') ? 'public, max-age=86400' : 'no-cache' } });
     }
@@ -80,7 +89,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     if (cp) {
       // Unbekanntes Kürzel: nur ein Hinweis mit Rückweg – keine Pinnwand, keine Eingabefelder
       const row = await env.DB.prepare('SELECT * FROM cons WHERE slug = ?').bind(cp[1]).first<ConRow>();
-      if (!row) return notFoundPage();
+      if (!row) return notFoundPage(await langOf(req, env));
       // Pinnwand bzw. Anmeldung bei dieser Con ausgeschaltet: zur anderen Seite weiter (Verwaltung immer erreichbar)
       const mods = modulesOf(row);
       if (!cp[2] && !mods.pinnwand) return Response.redirect(url.origin + '/c/' + cp[1] + '/anmeldung', 302);
@@ -96,6 +105,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         .on('link[rel="manifest"]', { element: e => { e.setAttribute('href', '/c/' + cp[1] + '/manifest.webmanifest'); } })
         .on('link[rel="icon"]', { element: e => { e.setAttribute('href', icon); } })
         .on('img#con-logo', { element: e => { e.setAttribute('src', icon); } })
+        .on('link[rel="apple-touch-icon"]', { element: e => { if (isDemo(env)) e.setAttribute('href', '/demo-apple-touch-icon.png'); } })
         .on('meta[name="theme-color"]', { element: e => { e.setAttribute('content', palette(theme).base); } })
         .on('head', { element: e => { e.append('<style id="con-theme" data-theme-key="' + theme + '">' + css + '</style>', { html: true }); } })
         // Geschlossene Pinnwand: Seite bleibt verborgen, bis der Server den Zugang bestätigt (kein Aufblitzen)
@@ -124,7 +134,10 @@ export default {
       try { const r = await processAccess(env); if (r.sent || r.failed) console.log('Zugang', JSON.stringify(r)); await sys('Anmeldung', 'Pinnwand-Zugänge (zeitgesteuert)', r); } catch (e) { console.error('Zugang', e); }
       try { const n = await autoArchive(env); if (n) { console.log('Archiviert', n); await logSystem(env, 'Cons', n + (n === 1 ? ' Con' : ' Cons') + ' automatisch archiviert (eine Woche nach dem Ende)'); } } catch (e) { console.error('Archiv', e); }
       try { const gone = await autoDeleteArchived(env); if (gone.length) { console.log('Archiv gelöscht', gone.join(', ')); await logSystem(env, 'Cons', 'Archivierte Cons automatisch gelöscht: ' + gone.join(', ')); } } catch (e) { console.error('Archiv löschen', e); }
+      try { const done = await autoPurge(env); if (done.length) console.log('Automatisch gelöscht', done.join('; ')); } catch (e) { console.error('Automatisch löschen', e); } // je Con im Protokoll (purge.ts)
       await scheduledModules(env); // z. B. Protokoll: alte Einträge löschen
+      try { await pruneSeeks(env); } catch (e) { console.error('Spielpartner (abgelaufen)', e); }
+      try { await kickAllReminders(env); } catch (e) { console.error('Erinnerungen (Push)', e); } // Sicherheitsnetz: Wecker der Live-Objekte
       // Datensparsamkeit: Sperr-Einträge (enthalten IP-Adressen) und alte Tageszähler nach 24 Stunden löschen
       try { await env.DB.prepare('DELETE FROM lockouts WHERE locked_until < ?1 AND last_ms < ?1').bind(Date.now() - 864e5).run(); } catch (e) { console.error('Aufräumen', e); }
     })());

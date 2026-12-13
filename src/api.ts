@@ -1,9 +1,15 @@
-import { defaultRegSettings } from './module/anmeldung/registration';
+import { isDemo } from './demo/demo-basis';
+import { applyStmts, deleteTemplate, listTemplates, shiftSnapshot, templateSource } from './vorlagen';
+import { captureBeforeDelete, conStats, deleteStats, listStats } from './kennzahlen';
 import pkg from '../package.json';
 import type { Env } from './env';
 import { moduleRoute, withModules } from './modules';
 import { modulesOf } from './modulkatalog';
 import { ApiError, bearer, json, readBody } from './http';
+import { defaultLang, isLang, langOf } from './i18n/i18n';
+import EN from './i18n/en.json';
+/** Prüfsumme des Wörterbuchs: neue Adresse, sobald sich eine Übersetzung ändert (Datei ist sonst ein Jahr im Browser gespeichert). */
+const EN_HASH = (() => { const s = JSON.stringify(EN); let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); })();
 import { PBKDF2_ITERATIONS, hashPassword, randomToken, safeEqual, sha256Hex, verifyPassword } from './crypto';
 import { conInput, password, text } from './validate';
 import { checkLock, clearFails, clientIp, recordFail } from './lock';
@@ -36,6 +42,8 @@ interface AdminRow {
   id: number; username: string; owner: number; pw_hash: string; pw_salt: string; iterations: number;
   totp_secret: string; totp_pending: string; totp_last: number; totp_recovery: string;
   invite_hash: string; invite_expires: number; created_ms: number; created_by: number | null; last_login_ms: number;
+  /** Besucher-Admin der Demo (nur im Demo-Modus, siehe src/demo/) – nie mit Passwort anmeldbar */
+  demo?: number;
 }
 /** Angemeldeter Admin (Sitzung gehört zu einem noch vorhandenen Admin mit Passwort) – sonst null. */
 async function currentAdmin(req: Request, env: Env): Promise<(AdminRow & { tokenHash: string }) | null> {
@@ -86,7 +94,7 @@ const setupDone = async (env: Env) => !!(await env.DB.prepare('SELECT 1 AS ok FR
 /** Andere Anmeldungen dieses Admins beenden (diese bleibt). */
 const endOtherSessions = (env: Env, a: { id: number; tokenHash: string }) =>
   env.DB.prepare("DELETE FROM sessions WHERE kind = 'admin' AND COALESCE(admin_id, 1) = ? AND token_hash != ?").bind(a.id, a.tokenHash);
-const adminInfo = (a: AdminRow) => ({ id: a.id, username: a.username, owner: !!a.owner });
+const adminInfo = (a: AdminRow) => ({ id: a.id, username: a.username, owner: !!a.owner, ...(a.demo ? { demo: true } : {}) });
 /** Offene, noch gültige Einladung zum Link-Token. */
 async function inviteRow(env: Env, token: unknown): Promise<AdminRow | null> {
   const t = String(token ?? '').trim();
@@ -128,7 +136,25 @@ const isUniqueError = (e: unknown) => /UNIQUE constraint failed: cons\.slug/i.te
 const routes: Record<string, Handler> = {
   'GET /api/status': async (_req, env) => {
     const done = await setupDone(env);
-    return json({ version: VERSION, setupDone: done, setupPossible: !done && setupCodeOk(env), resetPossible: done && setupCodeOk(env), instanceName: await instanceName(env), ...(await startTheme(env)) });
+    return json({ version: VERSION, lang: await defaultLang(env), setupDone: done, setupPossible: !done && setupCodeOk(env), resetPossible: done && setupCodeOk(env), instanceName: await instanceName(env), ...(isDemo(env) ? { demo: true } : {}), ...(await startTheme(env)) });
+  },
+  /** Sprache für diese Seite: persönliche Wahl (Cookie) oder Voreinstellung der Instanz; bei Englisch das Wörterbuch dazu (vor dem ersten Zeichnen). */
+  'GET /api/sprache.js': async (req, env) => {
+    const lang = await langOf(req, env), def = await defaultLang(env);
+    return new Response('window.CV_LANG=' + JSON.stringify(lang) + ';window.CV_DEFAULT_LANG=' + JSON.stringify(def) + ';' +
+      (lang === 'en' ? 'document.write(\'<script src="/api/i18n-en.js?v=' + EN_HASH + '"><\\/script>\');' : ''),
+      { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' } });
+  },
+  /** Englisches Wörterbuch (je Version zwischengespeichert). */
+  'GET /api/i18n-en.js': async () => new Response('window.CV_EN=' + JSON.stringify(EN) + ';',
+    { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' } }),
+  /** Admin: Sprache für alle (Voreinstellung; jede Person kann für sich umschalten). */
+  'POST /api/admin/sprache': async (req, env) => {
+    await requireAdmin(req, env);
+    const lang = (await readBody(req)).lang;
+    if (!isLang(lang)) throw new ApiError(400, 'Unbekannte Sprache.');
+    await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('lang', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(lang)).run();
+    return json({ lang });
   },
   /** Farbschema als CSS (Startseite; gleiche Farben wie bei den Cons). */
   'GET /api/theme.css': async (_req, _env, url) => new Response(themeCss(themeOf(url.searchParams.get('t'))), { headers: { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=86400' } }),
@@ -226,9 +252,9 @@ const routes: Record<string, Handler> = {
     if (!(await setupDone(env))) throw new ApiError(409, 'Diese Instanz ist noch nicht eingerichtet.');
     const user = String(b.username ?? '').trim().toLowerCase();
     let a: AdminRow | null;
-    if (user) a = await env.DB.prepare("SELECT * FROM admins WHERE username = ? AND pw_hash != ''").bind(user).first<AdminRow>();
+    if (user) a = await env.DB.prepare("SELECT * FROM admins WHERE username = ? AND pw_hash != '' AND demo = 0").bind(user).first<AdminRow>();
     else {
-      const { results } = await env.DB.prepare("SELECT * FROM admins WHERE pw_hash != '' LIMIT 2").all<AdminRow>();
+      const { results } = await env.DB.prepare("SELECT * FROM admins WHERE pw_hash != '' AND demo = 0 LIMIT 2").all<AdminRow>(); // Demo-Besucher zählt nicht
       if (results.length !== 1) throw new ApiError(400, 'Bitte deinen Benutzernamen eingeben.');
       a = results[0];
     }
@@ -369,7 +395,7 @@ const routes: Record<string, Handler> = {
   /* ---------- Weitere Admins (verwaltet der Haupt-Admin) ---------- */
   'GET /api/admin/admins': async (req, env) => {
     const me = await requireAdmin(req, env);
-    const { results } = await env.DB.prepare('SELECT * FROM admins ORDER BY owner DESC, username').all<AdminRow>();
+    const { results } = await env.DB.prepare('SELECT * FROM admins WHERE demo = 0 ORDER BY owner DESC, username').all<AdminRow>();
     const now = Date.now();
     return json({ me: adminInfo(me), admins: results.map(a => ({
       ...adminInfo(a), tfa: !!a.totp_secret, pending: !a.pw_hash, inviteValid: !!a.invite_hash && a.invite_expires > now,
@@ -393,7 +419,7 @@ const routes: Record<string, Handler> = {
     const id = Number((await readBody(req)).id);
     const a = await env.DB.prepare('SELECT * FROM admins WHERE id = ?').bind(id).first<AdminRow>();
     if (!a) throw new ApiError(404, 'Diesen Admin gibt es nicht mehr.');
-    if (a.id === me.id || a.owner) throw new ApiError(400, 'Den eigenen Zugang änderst du unter Admin › „Admin-Zugang“.');
+    if (a.id === me.id || a.owner) throw new ApiError(400, 'Den eigenen Zugang änderst du unter Einstellungen › „Dein Admin-Zugang“.');
     const token = randomToken(), now = Date.now();
     await env.DB.batch([
       env.DB.prepare(`UPDATE admins SET pw_hash = '', pw_salt = '', iterations = 0, ${TFA_OFF}, invite_hash = ?, invite_expires = ? WHERE id = ?`).bind(await sha256Hex(token), now + INVITE_MS, id),
@@ -509,32 +535,35 @@ const routes: Record<string, Handler> = {
     return json({ ok: true, months: n });
   },
 
-  /** Neue Con; mit copyFrom (Kürzel einer bestehenden Con) werden Räume, Aussehen und Einstellungen übernommen. */
+  /** Neue Con; mit copyFrom (Kürzel einer bestehenden Con oder 'tpl:<id>' für eine gesicherte Vorlage) kommen die Einstellungen mit,
+   *  Termine um den Abstand der ersten Tage verschoben. dryRun: nur die Vorschau der verschobenen Termine, nichts anlegen. */
   'POST /api/cons': async (req, env) => {
     await requireAdmin(req, env);
     const b = await readBody(req);
     const c = conInput(b);
     const status = b.status === 'active' ? 'active' : 'draft';
-    let src: { id: string; subtitle: string; settings: string } | null = null;
-    if (b.copyFrom) {
-      src = await env.DB.prepare('SELECT id, subtitle, settings FROM cons WHERE slug = ?').bind(String(b.copyFrom)).first();
-      if (!src) throw new ApiError(404, 'Die Vorlage gibt es nicht.');
+    const shifted = b.copyFrom ? shiftSnapshot(await templateSource(env, String(b.copyFrom)), c.firstDay, c.lastDay, 'Europe/Berlin') : null;
+    if (b.dryRun) {
+      if (await env.DB.prepare('SELECT 1 AS x FROM cons WHERE slug = ?').bind(c.slug).first()) throw new ApiError(409, 'Das Kürzel „' + c.slug + '“ ist schon vergeben.');
+      return json({ preview: shifted ? { changes: shifted.changes, dropped: shifted.dropped, offsetDays: shifted.offsetDays } : null });
     }
     const id = crypto.randomUUID(), stmts: D1PreparedStatement[] = [insertCon(env, c, status, id)];
-    if (src) {
-      let s: Record<string, unknown> = {};
-      try { s = JSON.parse(src.settings || '{}'); } catch { /* leer */ }
-      // Zeitangaben, Essenszeiten und Personen gehören zur alten Con; Aussehen, Tischfelder, Namensregel und Module werden übernommen
-      const keep = { signupOnlyDuring: s.signupOnlyDuring, logoUrl: s.logoUrl, faviconUrl: s.faviconUrl, theme: s.theme, tableFields: s.tableFields, ...(s.nameMode === 'nick' ? { nameMode: 'nick' } : {}), ...(s.quickPicks ? { quickPicks: s.quickPicks } : {}), ...(s.modules && typeof s.modules === 'object' ? { modules: s.modules } : {}) };
-      stmts.push(env.DB.prepare('UPDATE cons SET settings = ?, subtitle = CASE WHEN subtitle = \'\' THEN ? ELSE subtitle END WHERE id = ?').bind(JSON.stringify(keep), src.subtitle, id));
-      stmts.push(env.DB.prepare('INSERT INTO rooms (id, con_id, name, name_key, hint, sort) SELECT lower(hex(randomblob(16))), ?, name, name_key, hint, sort FROM rooms WHERE con_id = ?').bind(id, src.id));
-      stmts.push(env.DB.prepare('INSERT INTO table_spots (id, con_id, name, name_key, hint, sort) SELECT lower(hex(randomblob(16))), ?, name, name_key, hint, sort FROM table_spots WHERE con_id = ?').bind(id, src.id));
-      stmts.push(...await copyRegistrationSetup(env, src.id, id, c.slug));
-    }
+    if (shifted) stmts.push(...applyStmts(env, shifted.snap, id, c.slug));
+    // Raumpläne (Bilder) nur beim Kopieren einer früheren Con – gespeicherte Vorlagen enthalten sie nicht (zu groß); Zuordnung über den Raumnamen
+    if (shifted && !String(b.copyFrom).startsWith('tpl:')) stmts.push(env.DB.prepare(`INSERT INTO room_plans (con_id, room_id, image, type, w, h, rev)
+      SELECT ?1, rn.id, p.image, p.type, p.w, p.h, p.rev FROM room_plans p JOIN cons co ON co.id = p.con_id AND co.slug = ?2
+      JOIN rooms ro ON ro.id = p.room_id JOIN rooms rn ON rn.con_id = ?1 AND rn.name_key = ro.name_key`).bind(id, String(b.copyFrom)));
     try { await env.DB.batch(stmts); }
     catch (e) { if (isUniqueError(e)) throw new ApiError(409, 'Das Kürzel „' + c.slug + '“ ist schon vergeben.'); throw e; }
     return json({ ok: true, con: { ...c, status } }, 201);
   },
+
+  /** Gesicherte Con-Vorlagen: Einstellungs-Schnappschuss ohne Personen (bleibt, auch wenn die Con gelöscht wird). Sichern: POST c/<kürzel>/orga/vorlage. */
+  'GET /api/admin/vorlagen': async (req, env) => { await requireAdmin(req, env); return listTemplates(env); },
+  /** Gesicherte Kennzahlen aller Cons (auch gelöschter); einzeln löschen. */
+  'GET /api/admin/kennzahlen': async (req, env) => { await requireAdmin(req, env); return listStats(env); },
+  'POST /api/admin/kennzahlen/loeschen': async (req, env) => { await requireAdmin(req, env); return deleteStats(req, env); },
+  'POST /api/admin/vorlagen/loeschen': async (req, env) => { await requireAdmin(req, env); return deleteTemplate(req, env); },
 
   /** Status: Entwurf (nur Admin/Orga sehen sie), aktiv, archiviert (nur noch ansehen). */
   'POST /api/cons/status': async (req, env) => {
@@ -558,32 +587,14 @@ const routes: Record<string, Handler> = {
     if (String(b.confirm ?? '').trim().toLowerCase() !== slug) throw new ApiError(400, 'Zur Bestätigung bitte das Kürzel „' + slug + '“ eintippen.');
     const c = await env.DB.prepare('SELECT id FROM cons WHERE slug = ?').bind(slug).first<{ id: string }>();
     if (!c) throw new ApiError(404, 'Diese Con gibt es nicht.');
+    await captureBeforeDelete(env, c.id); // Kennzahlen bleiben (nach dem Ende)
     await env.DB.batch(deleteConStmts(env, c.id));
     return json({ ok: true });
   },
 };
 
-/** Vorlage: Anmelde-Einstellungen (ohne Termine, Anmeldung aus) und Zimmerarten mit Zimmern übernehmen – keine Anmeldungen. */
-async function copyRegistrationSetup(env: Env, fromId: string, toId: string, slug: string): Promise<D1PreparedStatement[]> {
-  const out: D1PreparedStatement[] = [];
-  const rs = await env.DB.prepare('SELECT data FROM reg_settings WHERE con_id = ?').bind(fromId).first<{ data: string }>();
-  if (rs) {
-    let d: Record<string, unknown> = {};
-    try { d = JSON.parse(rs.data); } catch { /* leer */ }
-    const copy = { ...d, enabled: false, opensAt: '', closesAt: '', editUntil: '', publicFrom: '', freeCancelUntil: '', access: d.access === 'phase' ? 'invite' : d.access, refPrefix: defaultRegSettings({ slug }).refPrefix, purgedMs: undefined };
-    out.push(env.DB.prepare('INSERT OR REPLACE INTO reg_settings (con_id, data, updated_ms) VALUES (?, ?, ?)').bind(toId, JSON.stringify(copy), Date.now()));
-  }
-  const types = (await env.DB.prepare('SELECT * FROM lodging_types WHERE con_id = ?').bind(fromId).all<Record<string, any>>()).results;
-  const rooms = (await env.DB.prepare('SELECT type_id, label, label_key, sort, beds FROM lodgings WHERE con_id = ?').bind(fromId).all<Record<string, any>>()).results;
-  for (const t of types) {
-    const nid = crypto.randomUUID();
-    out.push(env.DB.prepare('INSERT INTO lodging_types (id, con_id, name, short, beds, max_beds, price_night, price_night_meals, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(nid, toId, t.name, t.short, t.beds, t.max_beds ?? null, t.price_night, t.price_night_meals, t.sort));
-    for (const r of rooms.filter(x => x.type_id === t.id))
-      out.push(env.DB.prepare('INSERT INTO lodgings (id, con_id, type_id, label, label_key, sort, beds) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), toId, nid, r.label, r.label_key, r.sort, r.beds ?? null));
-  }
-  return out;
-}
+/** Alle Adressen der Instanz (für den Test der Demo-Sperrliste). */
+export const apiRouteKeys = () => Object.keys(routes);
 
 export async function handleApi(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);

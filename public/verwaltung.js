@@ -4,8 +4,10 @@
 import { pinSections } from './verwaltung-pinnwand.js';
 import { nameBadges, themeColors } from './verwaltung-druck.js';
 import { protokollSection } from './verwaltung-protokoll.js';
+import { historieSection } from './verwaltung-historie.js';
 import { moduleSection } from './verwaltung-module.js';
-import { forgetTemplates, placeholderPicker, problems, textEditor } from './textbausteine.js';
+import { forgetTemplates, placeholderPicker, problems, textEditor, varInfo } from './textbausteine.js';
+import { loadChecks, showChecks } from './pruefung.js';
 import { csvBlob, inviteRows, readTable, xlsxBlob } from './verwaltung-tabelle.js';
 const $ = id => document.getElementById(id);
 const SLUG = (location.pathname.match(/^\/c\/([a-z0-9-]{3,40})/) || [])[1] || '';
@@ -37,12 +39,22 @@ async function api(path, body) {
   catch { throw new Error('Keine Verbindung zum Server. Bitte gleich noch einmal versuchen.'); }
   let data = {};
   try { data = await res.json(); } catch { /* leer */ }
-  if (!res.ok) { const e = new Error(data.error || 'Unbekannter Fehler (' + res.status + ').'); e.status = res.status; throw e; }
+  if (!res.ok) { const e = new Error(data.error || 'Unbekannter Fehler (' + res.status + ').'); e.status = res.status; e.data = data; throw e; }
   // geänderte Angaben der Con (Zeitraum, Fristen, Preise …) → Platzhalter-Werte beim nächsten Zeichnen neu laden
   if (body !== undefined && /^orga\/(settings|anmeldung\/(einstellungen|zimmerarten))/.test(path)) forgetTemplates();
   return data;
 }
 /** Schnittstelle außerhalb der Con (z. B. Admin-Passwort), immer mit Admin-Anmeldung. */
+/** Datei hochladen (Raumplan-Bild): Rumpf ist die Datei selbst, kein JSON. */
+async function apiUpload(path, blob) {
+  let res;
+  try { res = await fetch(API + path, { method: 'POST', headers: { 'content-type': blob.type || 'application/octet-stream', authorization: 'Bearer ' + token() }, body: blob }); }
+  catch { throw new Error('Keine Verbindung zum Server. Bitte gleich noch einmal versuchen.'); }
+  let data = {};
+  try { data = await res.json(); } catch { /* leer */ }
+  if (!res.ok) throw new Error(data.error || 'Unbekannter Fehler (' + res.status + ').');
+  return data;
+}
 async function rootApi(path, body) {
   let res;
   try { res = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + ls('cv.adminToken') }, body: body === undefined ? undefined : JSON.stringify(body) }); }
@@ -59,8 +71,10 @@ function toast(msg, ms = 3500) {
 }
 
 /* ---------- Geld und Zeit ---------- */
-const euro = c => (c / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const euroTxt = c => euro(c) + ' €';
+/** Vorgabetext in der Sprache der Oberfläche (Felder werden vom Übersetzer nicht angefasst). */
+const T = s => (window.CV ? CV.t(s) : s);
+const euro = c => (c / 100).toLocaleString((window.CV?.locale || 'de-DE'), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const euroTxt = c => window.CV?.lang === 'en' ? (c < 0 ? '−€' + euro(-c) : '€' + euro(c)) : euro(c) + ' €';
 function parseEuro(s) {
   const t = String(s ?? '').trim().replace(/\s|€/g, '');
   if (!t) return 0;
@@ -69,7 +83,7 @@ function parseEuro(s) {
 }
 const toLocal = s => s ? s.replace(' ', 'T') : '';
 const fromLocal = s => s ? s.replace('T', ' ').slice(0, 16) : '';
-const fmtDate = d => new Date(d + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'UTC' });
+const fmtDate = d => new Date(d + 'T12:00:00Z').toLocaleDateString((window.CV?.locale || 'de-DE'), { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'UTC' });
 
 /* ---------- Zustand ---------- */
 let data = null;        // Antwort von GET orga/anmeldung
@@ -83,6 +97,13 @@ const forms = [{
   label: 'Anmeldung', dirty,
   async save() {
     if (bad.size) throw new Error('Bitte die rot markierten Eingaben prüfen (Preise wie „35,00“).');
+    // Anmeldung wird geöffnet: erst die Vorabprüfung mit den ungespeicherten Einstellungen
+    if (draft.enabled && !JSON.parse(saved).enabled) {
+      let go;
+      try { go = await showChecks(await loadChecks(SLUG, token(), draft), { action: 'Anmeldung öffnen', title: 'Vor dem Öffnen der Anmeldung' }); }
+      catch (e) { go = confirm(e.message + '\n\nTrotzdem speichern und die Anmeldung öffnen?'); }
+      if (!go) throw new Error('Nicht gespeichert – die Anmeldung bleibt zu.');
+    }
     accept(await api('orga/anmeldung/einstellungen', draft));
   },
   discard() { draft = JSON.parse(saved); bad.clear(); },
@@ -140,7 +161,34 @@ function refundBox(r) {
 }
 
 /* ---------- Bausteine ---------- */
-const help = t => el('p', { class: 'help', text: t });
+/* Lange Erklärungen: erst der erste Satz, „mehr“ zeigt den Rest. Aufgeklappt bleibt aufgeklappt (auch nach dem Neuzeichnen).
+   Texte mit Warnungen (Löschen, nicht rückgängig, Einwilligung …) bleiben immer ganz sichtbar. */
+const OPENED = new Set();
+const KEEP_FULL = /rückgängig|endgültig|gelöscht|löscht |Achtung|Einwillig|einwillig|DSGVO|Art\. \d|Vorsicht|Wichtig|Bitte vor|Gesundheit|verschwinden|noch nicht gefragt/;
+const ABBR = new Set(['z', 'B', 'd', 'h', 'u', 'a', 'ca', 'bzw', 'ggf', 'evtl', 'inkl', 'max', 'min', 'Nr', 'Art', 'usw', 'vgl', 'bspw', 'etc', 'Std', 'Min', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']);
+function firstSentence(t) {
+  const re = /([.!?])\s+(?=[A-ZÄÖÜ„"(])/g;
+  let m;
+  while ((m = re.exec(t))) {
+    if (m.index < 25) continue;
+    const word = (t.slice(0, m.index).match(/([\p{L}\d]+)$/u) || [, ''])[1];
+    if (m[1] === '.' && (ABBR.has(word) || /^\d+$/.test(word))) continue;
+    return m.index + 1;
+  }
+  return -1;
+}
+const moreBtn = (open, onclick) => el('button', { type: 'button', class: 'more-btn', 'aria-expanded': String(open),
+  onclick: e => { e.preventDefault(); e.stopPropagation(); onclick(); } }, open ? 'weniger' : 'mehr');
+function help(t) {
+  const de = String(t ?? ''), s = window.CV ? CV.t(de) : de; // erst übersetzen, dann kürzen (sonst passt der gekürzte Satz zu keinem Eintrag)
+  const cut = s.length > 200 && !KEEP_FULL.test(de) ? firstSentence(s) : -1;
+  if (cut < 0 || s.length - cut < 60) return el('p', { class: 'help', text: s });
+  const key = de.slice(0, 60), p = el('p', { class: 'help' });
+  const draw = () => { const open = OPENED.has(key);
+    p.replaceChildren(open ? s : s.slice(0, cut), ' ', moreBtn(open, () => { open ? OPENED.delete(key) : OPENED.add(key); draw(); p.querySelector('.more-btn').focus(); })); };
+  draw();
+  return p;
+}
 function field(label, input, hint, opt) {
   const target = input.matches('input,textarea,select') ? input : input.querySelector('input,textarea,select') || input;
   const id = target.id || ('f' + Math.random().toString(36).slice(2, 8)); target.id = id; target.removeAttribute('aria-label');
@@ -151,9 +199,19 @@ function sw(title, sub, get, set) {
   return el('label', { class: 'switch' }, el('span', null, el('b', { text: title }), typeof sub === 'string' ? el('small', { text: sub }) : sub || null), i);
 }
 /** Erklärung für beide Stellungen eines Schalters, je eine Zeile; die aktuelle ist markiert. */
-const onOff = (on, onText, offText) => el('small', { class: 'sw-opts' },
-  el('span', { class: on ? 'cur' : null }, el('b', { text: (on ? '✓ ' : '') + 'An: ' }), onText),
-  el('span', { class: on ? null : 'cur' }, el('b', { text: (on ? '' : '✓ ') + 'Aus: ' }), offText));
+/* Gezeigt wird nur die gültige Stellung; „Und bei Aus?“ bzw. „Und bei An?“ klappt die andere auf (bleibt beim Neuzeichnen offen). */
+const onOff = (on, onText, offText) => {
+  const key = 'sw:' + String(onText).slice(0, 50), box = el('small', { class: 'sw-opts' });
+  const draw = () => { const open = OPENED.has(key);
+    const line = (isOn, txt, cur) => el('span', { class: cur ? 'cur' : null }, el('b', { text: (cur ? '✓ ' : '') + (isOn ? 'An: ' : 'Aus: ') }), txt);
+    box.replaceChildren(...[line(on, on ? onText : offText, true),
+      open ? line(!on, on ? offText : onText, false) : null].filter(Boolean),
+      el('span', null, el('button', { type: 'button', class: 'more-btn', 'aria-expanded': String(open),
+        onclick: e => { e.preventDefault(); e.stopPropagation(); open ? OPENED.delete(key) : OPENED.add(key); draw(); box.querySelector('.more-btn').focus(); } },
+        open ? 'weniger' : (on ? 'Und bei Aus?' : 'Und bei An?')))); };
+  draw();
+  return box;
+};
 function seg(name, options, get, set) {
   return el('div', { class: 'seg', role: 'radiogroup' }, options.map(([v, t]) =>
     el('label', null, el('input', { type: 'radio', name, value: v, checked: get() === v, onchange: () => { set(v); changed(); } }), t)));
@@ -176,8 +234,49 @@ function money(get, set, label) {
 /** Nach einer Änderung: Speichern-Leiste; bei Auswahlfeldern auch neu zeichnen (abhängige Felder). */
 function changed(rerender = true) { syncSave(); if (rerender) render(); }
 
+/* Admin-Zugang, Admins und Teilnehmer-Konten gelten für alle Cons: Sie stehen jetzt in den Einstellungen der Con-Verwaltung (Startseite). */
+const MOVED = { adminpw: 'zugang', admins: 'admins', konten: 'konten' };
+const movedTo = h => MOVED[h] ? '/#/einstellungen/' + MOVED[h] : null;
+if (movedTo(location.hash.slice(1))) location.replace(movedTo(location.hash.slice(1)));
+/* ---------- Überblick (Orga-Cockpit) ---------- */
+// Zahlen aus GET orga/ueberblick; jede Kachel führt zum passenden Bereich (Anmeldungen mit Filter). Neu geladen, wenn älter als 30 s.
+let ovw = null, ovwAt = 0, ovwErr = '', ovwBusy = false;
+function loadOverview(force) {
+  if (ovwBusy || (!force && ovwAt && Date.now() - ovwAt < 30000)) return; // auch nach einem Fehler erst nach 30 s wieder (sonst Schleife über render)
+  ovwBusy = true; ovwErr = '';
+  api('orga/ueberblick').then(d => { ovw = d; ovwAt = Date.now(); }).catch(e => { ovwErr = e.message; ovwAt = Date.now(); })
+    .finally(() => { ovwBusy = false; if (current()?.id === 'ueberblick') render(); });
+}
+function secOverview() {
+  loadOverview();
+  if (!ovw) return ovwErr ? el('div', { class: 'warn', role: 'alert' }, ovwErr) : el('p', { class: 'help', text: 'Lädt …' });
+  const o = ovw, go = hash => () => { location.hash = '#' + hash; };
+  const regs = key => () => { regFilter = key; location.hash = '#anmeldungen'; };
+  const tile = (n, label, sub, onclick, warn) => el('button', { type: 'button', class: 'ovw-tile' + (warn && n ? ' warn' : ''), onclick },
+    el('span', { text: label }), el('b', { text: String(n) }), sub ? el('small', { text: sub }) : null); // Zahl per CSS oben; Text zuerst, damit er übersetzt großgeschrieben wird
+  const tiles = [
+    ...(o.regs ? [tile(o.regs.pending, 'Zu entscheiden', null, regs('pending'), true), tile(o.regs.confirmed, 'Zugesagt', null, regs('confirmed')), tile(o.regs.waitlist, 'Warteliste', null, regs('waitlist'))] : []),
+    ...(o.pay ? [tile(o.pay.open, 'Noch nicht bezahlt', o.pay.open ? euroTxt(o.pay.sum) : null, regs('open'), true)] : []),
+    ...(o.rooms ? [tile(o.rooms.noRoom, 'Ohne Zimmer', null, regs('noroom'), true), tile(o.rooms.free, 'Freie Betten', o.rooms.beds + ' Betten insgesamt', go('zimmerplan'))] : []),
+    ...(o.polls ? [tile(o.polls.active, 'Aktive Essensabfragen', null, go(mods().pinnwand ? 'essensabfragen' : 'essensplan'))] : []),
+    ...(o.tables ? [tile(o.tables.today, 'Tische heute', o.tables.players + ' von ' + o.tables.seats + ' Plätzen belegt', () => { location.href = '/c/' + SLUG; })] : []),
+    ...(o.arrival ? [tile(o.arrival.missing, 'Noch nicht angekommen', o.arrival.total + ' Personen zugesagt', go('ankunft'))] : []),
+  ];
+  const todo = o.todo || [], crit = todo.filter(c => c.level === 'kritisch'), rest = todo.filter(c => c.level !== 'kritisch');
+  const item = c => el('li', null, el('span', { text: c.text }), ' ', el('a', { href: c.link }, '→ ', el('span', { text: c.label })));
+  return el('div', { class: 'vw-sec' },
+    tiles.length ? el('div', { class: 'card vw-sec' }, el('h3', { text: o.during ? 'Während der Con' : o.over ? 'Nach der Con' : 'Stand jetzt' }),
+      el('div', { class: 'ovw-tiles' }, tiles)) : null,
+    el('div', { class: 'card vw-sec' }, el('h3', { text: 'Zu erledigen' }),
+      !todo.length ? el('p', { class: 'help', text: 'Nichts offen.' }) : null,
+      crit.length ? el('div', { class: 'pf-box pf-crit', role: 'note' }, el('b', { text: 'Kritisch' }), el('ul', { class: 'pf-list' }, crit.map(item))) : null,
+      rest.length ? el('div', { class: 'pf-box pf-tip' }, el('b', { text: 'Empfehlungen' }), el('ul', { class: 'pf-list' }, rest.map(item))) : null,
+      el('div', { class: 'actions' }, el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => loadOverview(true) }, 'Aktualisieren'))));
+}
+
 /* ---------- Bereiche ---------- */
 const SECTIONS = [
+  { id: 'ueberblick', group: 'start', ic: '🧭', title: 'Überblick', sub: 'Zahlen auf einen Blick und was zu tun ist', render: secOverview },
   { id: 'anmeldung', ic: '📝', title: 'Anmeldung', sub: 'Offen von–bis, Plätze, Warteliste', render: secGeneral },
   { id: 'texte', ic: '📄', title: 'Texte', sub: 'Infotext, Datenschutz, Zahlungsinfo', render: secTexts },
   { id: 'zimmer', ic: '🛏️', title: 'Übernachtung & Zimmer', sub: 'Tagesgäste, Zimmerarten, Zimmer', render: secRooms },
@@ -188,11 +287,12 @@ const SECTIONS = [
   { id: 'export', group: 'people', ic: '🖨️', title: 'Export & Druck', sub: 'CSV, Schlüsselliste, Teilnehmerliste', render: secExport },
   { id: 'einladungen', group: 'people', ic: '✉️', title: 'Einladungen', sub: 'Frühere Teilnehmende oder einzelne Adressen', render: secInvites },
 ];
-const PIN = pinSections({ $, el, api, rootApi, toast, help, field, sw, onOff, text, SLUG, render: () => render(), changed: (re) => changed(re), mods: () => mods(),
+const PIN = pinSections({ $, el, api, apiUpload, rootApi, toast, help, field, sw, onOff, text, SLUG, render: () => render(), changed: (re) => changed(re), mods: () => mods(),
   addForm: f => forms.push(f), setHeader: c => setHeader(c), regSettings: () => (data ? JSON.parse(saved) : null), isAdmin: () => isAdmin, popup });
 SECTIONS.push(...PIN.sections);
 SECTIONS.push(moduleSection({ el, api, toast, help, render: () => render(),
   reload: async () => { const d = await api('orga/anmeldung'); data.modules = d.modules; syncBoardLink(); } }));
+SECTIONS.push(historieSection({ el, api, toast, help, render: () => render() }));
 function setHeader(c) {
   document.title = c.name + ' · Verwaltung'; $('con-name').textContent = c.name;
   const t = c.theme || (document.getElementById('con-theme') || {}).dataset?.themeKey || 'gruen';
@@ -209,7 +309,7 @@ const SECTION_MODULES = {
   anmeldungen: ['anmeldung'], ankunft: ['anmeldung'], export: ['anmeldung'], zimmerplan: ['zimmer'], einladungen: ['einladungen'], rundmail: ['rundmail'],
   essensplan: ['essen'], kueche: ['essen'], kochen: ['selbstversorger'], rezepte: ['rezepte'], essensabfragen: ['essen', 'pinnwand'],
   raeume: ['pinnwand'], schnellauswahl: ['pinnwand'], personen: ['pinnwand'], infos: ['pinnwand'], druck: ['pinnwand'],
-  konten: ['konten'], protokoll: ['protokoll'],
+  konten: ['konten'], protokoll: ['protokoll'], historie: ['protokoll'],
 };
 const shown = s => (SECTION_MODULES[s.id] || []).every(m => mods()[m]);
 /** Kopfzeile: „Zur Pinnwand“ – bzw. „Zur Anmeldung“, wenn die Con keine Pinnwand nutzt. */
@@ -217,15 +317,18 @@ function syncBoardLink() {
   const b = $('to-board'), board = mods().pinnwand;
   b.href = '/c/' + SLUG + (board ? '' : '/anmeldung'); b.textContent = board ? 'Zur Pinnwand' : 'Zur Anmeldung';
 }
-/** Reihenfolge in der Navigation: Con, Anmeldung einrichten, Teilnehmende, Pinnwand, Admin. Jede Gruppe klappt einzeln auf. */
-const PEOPLE_ORDER = ['anmeldungen', 'zimmerplan', 'ankunft', 'export', 'kueche', 'rundmail', 'einladungen'];
+/** Reihenfolge in der Navigation: Con, Anmeldung einrichten, Teilnehmende, Essen, Pinnwand, Admin. Jede Gruppe klappt einzeln auf. */
+const PEOPLE_ORDER = ['anmeldungen', 'zimmerplan', 'ankunft', 'export', 'rundmail', 'einladungen'];
+const FOOD_ORDER = ['essensplan', 'essensabfragen', 'kueche', 'kochen', 'rezepte'];
 function navOrder() {
   const by = g => SECTIONS.filter(s => (s.group || 'reg') === g && shown(s));
-  return [['con', 'Con', '🗓️', by('con'), 'Zeitraum, Aussehen, Essensplan, Module'],
+  const sorted = (g, order) => by(g).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  return [['start', 'Überblick', '🧭', by('start'), 'Zahlen und Zu erledigen'], ['con', 'Con', '🗓️', by('con'), 'Zeitraum, Aussehen, Module, Änderungshistorie'],
     ['reg', 'Anmeldung einrichten', '📝', by('reg'), 'Das Anmeldeformular: Plätze, Zimmer, Preise, Texte'],
-    ['people', 'Teilnehmende', '👥', by('people').sort((a, b) => PEOPLE_ORDER.indexOf(a.id) - PEOPLE_ORDER.indexOf(b.id)), 'Anmeldungen, Zimmerplan, Küche, Mails'],
+    ['people', 'Teilnehmende', '👥', sorted('people', PEOPLE_ORDER), 'Anmeldungen, Zimmerplan, Ankunft, Mails'],
+    ['food', 'Essen', '🍽️', sorted('food', FOOD_ORDER), 'Essensplan, Abfragen, Küche, Kochen'],
     ['pin', 'Pinnwand', '📌', by('pin'), 'Räume, Personen, Mitteilungen, Aushang'],
-    ...(isAdmin ? [['admin', 'Admin', '🛡️', by('admin'), 'Zugänge, Admins, Konten, Daten löschen']] : [])]
+    ...(isAdmin ? [['admin', 'Admin', '🛡️', by('admin'), 'Orga-Links, Daten nach der Con, Protokoll']] : [])]
     .filter(([, , , list]) => list.length); // Gruppen ohne Bereiche (Modul aus) ganz weglassen
 }
 const current = () => SECTIONS.find(s => s.id === location.hash.slice(1) && shown(s)) || (narrow() ? null : navOrder()[0][3][0]);
@@ -240,8 +343,10 @@ function renderNav() {
       el('span', { class: 'ic', 'aria-hidden': 'true', text: s.ic }), el('span', null, s.title, el('small', { text: s.sub })), chev());
   const out = (href, ic, title, sub) => el('a', { href }, el('span', { class: 'ic', 'aria-hidden': 'true', text: ic }), el('span', null, title, el('small', { text: sub })), chev());
   const extra = { pin: mods().spiele || mods().flohmarkt ? [out('/c/' + SLUG + '#spiele', '📦', mods().spiele && mods().flohmarkt ? 'Spiele & Flohmarkt' : mods().spiele ? 'Mitgebrachte Spiele' : 'Flohmarkt', 'Prüfen und entfernen – direkt auf der Pinnwand')] : [],
-    admin: [out('/', '🏠', 'Alle Cons', 'Übersicht, neue Con anlegen'), out('/#/feedback', '🐞', 'Bug melden / Wunsch', 'Fehler oder Idee an den Entwickler')] };
+    admin: [out('/#/einstellungen', '⚙️', 'Einstellungen der Con-Verwaltung', 'Für alle Cons: E-Mail, Admins, Konten, Aussehen'), out('/', '🏠', 'Alle Cons', 'Übersicht, neue Con anlegen'), out('/#/feedback', '🐞', 'Bug melden / Wunsch', 'Fehler oder Idee an den Entwickler')] };
   nav.replaceChildren(el('p', { class: 'vw-navhint', text: 'Gruppe antippen, um sie auf- oder zuzuklappen.' }), ...navOrder().map(([g, title, ic, list, sub]) => {
+    // Überblick: ein Bereich, ohne Aufklappen
+    if (g === 'start') return el('div', { class: 'vw-group open vw-solo' + (g === curGroup ? ' here' : '') }, el('div', { class: 'vw-gitems' }, ...list.map(link)));
     const open = openGroup === g, id = 'nav-' + g;
     return el('div', { class: 'vw-group' + (open ? ' open' : '') + (g === curGroup ? ' here' : '') },
       el('button', { type: 'button', class: 'vw-ghead', 'aria-expanded': String(open), 'aria-controls': id,
@@ -274,7 +379,7 @@ function route() {
   const nav = $('nav'), a = !narrow() && nav.querySelector('[aria-current=page]');
   if (a && (a.offsetTop < nav.scrollTop || a.offsetTop + a.offsetHeight > nav.scrollTop + nav.clientHeight)) nav.scrollTop = a.offsetTop - 12;
 }
-window.addEventListener('hashchange', () => { const c = SECTIONS.find(s => s.id === location.hash.slice(1)); if (c) openGroup = c.group || 'reg'; if (c && c.id === 'einladungen' && inv) loadInv(true); if (c && c.refresh) c.refresh(); route(); const m = $('main'); if (current() && narrow()) m.focus({ preventScroll: true }); });
+window.addEventListener('hashchange', () => { if (movedTo(location.hash.slice(1))) { location.assign(movedTo(location.hash.slice(1))); return; } const c = SECTIONS.find(s => s.id === location.hash.slice(1)); if (c) openGroup = c.group || 'reg'; if (c && c.id === 'einladungen' && inv) loadInv(true); if (c && c.refresh) c.refresh(); route(); const m = $('main'); if (current() && narrow()) m.focus({ preventScroll: true }); });
 matchMedia('(max-width:760px)').addEventListener('change', render);
 
 /** Adresse der Anmeldeseite zum Weitergeben (Orga sieht sie auch, solange die Anmeldung aus ist). */
@@ -356,8 +461,11 @@ function secGeneral() {
       sw('Anmeldung ist offen', onOff(!!draft.enabled, 'Das Formular ist im Zeitraum unten erreichbar.', 'Niemand sieht das Formular – vorbereiten kannst du trotzdem.'), () => draft.enabled, v => { draft.enabled = v; }),
       regStatusLine(),
       regLink(),
+      el('div', { class: 'actions' }, el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: async () => {
+        try { await showChecks(await loadChecks(SLUG, token(), dirty() ? draft : null)); } catch (e) { toast(e.message, 6000); }
+      } }, 'Vorab prüfen')),
       el('div', { class: 'stat' }, total
-        ? [c.pending ? toRegs(pers(c.pending) + ' eingegangen', 'pending') : null, toRegs(pers(c.confirmed || 0) + ' bestätigt', 'confirmed'), toRegs(pers(c.waitlist || 0) + ' auf der Warteliste', 'waitlist'), c.ghost ? toRegs(pers(c.ghost) + ' geghostet', 'ghost') : null, c.cancelled ? toRegs(pers(c.cancelled) + ' storniert', 'cancelled') : null]
+        ? [c.pending ? toRegs(pers(c.pending) + ' zu entscheiden', 'pending') : null, toRegs(pers(c.confirmed || 0) + ' zugesagt', 'confirmed'), toRegs(pers(c.waitlist || 0) + ' auf der Warteliste', 'waitlist'), c.ghost ? toRegs(pers(c.ghost) + ' geghostet', 'ghost') : null, c.cancelled ? toRegs(pers(c.cancelled) + ' storniert', 'cancelled') : null]
         : el('span', { text: 'Noch keine Anmeldungen' }))),
     // 2. Wann
     card('Zeitraum',
@@ -427,12 +535,28 @@ function nextBracket(t) {
   const lh = parseFloat(getComputedStyle(t).lineHeight) || 20, line = v.slice(0, m.index).split('\n').length - 1;
   t.scrollTop = Math.max(0, line * lh - t.clientHeight / 3);
 }
+/** Ältere Datenschutztexte (aus der Vorlage vor 0.49): Fristen-Sätze, die sich durch die Löschfristen-Platzhalter ersetzen lassen.
+ *  Nur Schritte, für die automatisches Löschen an ist – sonst bliebe der Platzhalter leer. */
+const PURGE_FIX = [
+  ['Löschung sensible Daten', /(Tarif\*{0,2} – löschen wir )([^.;\n]{1,80}?) nach der Con, die am \{Enddatum\} endet;/, '$1{Löschung sensible Daten}; die Con endet am {Enddatum},'],
+  ['Löschung Nachrichten', /(Push-Abos löschen wir )([^.;\n]{1,80}?) nach der Con\./, '$1{Löschung Nachrichten}.'],
+  ['Löschung Anmeldedaten', /(Anmeldedaten\*{0,2} löschen wir )([^.;\n]{1,80}?) nach der Con\./, '$1{Löschung Anmeldedaten}.'],
+  ['Löschung Pinnwand', /(\(Archiv\) und werden )([^.;\n]{1,80}?) nach der Con gelöscht\./, '$1{Löschung Pinnwand} gelöscht.'],
+];
+const purgeFixes = v => PURGE_FIX.filter(([k, re]) => re.test(v) && !(varInfo('seite', k)?.empty ?? true));
+function applyPurgeFixes(t) {
+  const fx = purgeFixes(t.value); let v = t.value;
+  for (const [, re, rep] of fx) v = v.replace(re, rep);
+  t.value = v; t.dispatchEvent(new Event('input'));
+  toast(fx.length === 1 ? 'Eine Frist ersetzt. Bitte prüfen und speichern.' : fx.length + ' Fristen ersetzt. Bitte prüfen und speichern.', 7000);
+}
 /** Datenschutz-Vorlage (Klartext aus docs/Datenschutz-Vorlage.md) ins Feld setzen – ersetzt einen vorhandenen Text erst nach Rückfrage. */
 async function insertPrivacyTemplate(t) {
   try {
-    const { DATENSCHUTZ_VORLAGE } = await import('./datenschutz-vorlage.js');
+    // Vorlage in der Sprache der Oberfläche (englisch: Übersetzung, bei Abweichungen gilt die deutsche)
+    const { DATENSCHUTZ_VORLAGE, DATENSCHUTZ_VORLAGE_EN } = await import('./datenschutz-vorlage.js');
     if (t.value.trim() && !confirm('Den bisherigen Datenschutztext durch die Vorlage ersetzen?\n\nDer alte Text geht verloren, sobald du speicherst („Verwerfen“ holt ihn bis dahin zurück).')) return;
-    t.value = DATENSCHUTZ_VORLAGE; t.dispatchEvent(new Event('input')); t.focus(); t.selectionStart = t.selectionEnd = 0; t.scrollTop = 0;
+    t.value = window.CV?.lang === 'en' ? DATENSCHUTZ_VORLAGE_EN : DATENSCHUTZ_VORLAGE; t.dispatchEvent(new Event('input')); t.focus(); t.selectionStart = t.selectionEnd = 0; t.scrollTop = 0;
     toast('Vorlage eingefügt. Bitte alles in [eckigen Klammern] ausfüllen oder streichen, dann speichern. {Platzhalter} setzt die App selbst ein.', 9000);
   } catch (e) { toast('Vorlage konnte nicht geladen werden: ' + e.message, 6000); }
 }
@@ -443,8 +567,11 @@ function secTexts() {
     const check = () => {
       const p = problems('seite', [t.value]), open = key === 'privacyText' ? openBrackets(t.value) : 0;
       if (open) p.push('Noch ' + (open === 1 ? 'eine Stelle' : open + ' Stellen') + ' in [eckigen Klammern] aus der Vorlage (im Feld farbig hinterlegt): bitte ausfüllen oder streichen.');
+      const fix = key === 'privacyText' ? purgeFixes(t.value) : [];
+      if (fix.length) p.push('Fristen automatisch einsetzen? Automatisches Löschen ist eingeschaltet – mit Platzhaltern wie {' + fix[0][0] + '} nennt der Text immer den echten Termin.');
       warn.hidden = !p.length; warn.replaceChildren(...[el('ul', null, p.map(x => el('li', { text: x }))),
-        open ? el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: () => nextBracket(t) }, 'Zur nächsten offenen Stelle') : null].filter(Boolean));
+        open ? el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: () => nextBracket(t) }, 'Zur nächsten offenen Stelle') : null,
+        fix.length ? el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: () => applyPurgeFixes(t) }, 'Fristen einsetzen') : null].filter(Boolean));
     };
     fields.push({ key: 'seite:' + key, label: { infoText: 'Infotext', privacyText: 'Datenschutz', paymentText: 'Zahlungsinfo' }[key], field: t });
     setTimeout(check);
@@ -457,7 +584,7 @@ function secTexts() {
       'Teilnehmende müssen diesen Text bei der Anmeldung bestätigen.',
       t => el('div', { class: 'actions', style: 'justify-content:flex-start' },
         el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: () => insertPrivacyTemplate(t) }, 'Datenschutz-Vorlage einfügen'),
-        el('a', { class: 'btn btn-ghost btn-sm', href: 'https://github.com/floppi77/con-verwaltung/blob/main/docs/Datenschutz-Vorlage.md', target: '_blank', rel: 'noopener' }, 'Vorlage mit Erklärungen'))),
+        el('a', { class: 'btn btn-ghost btn-sm', href: 'https://github.com/floppi77/con-verwaltung/blob/main/docs/' + (window.CV?.lang === 'en' ? 'Privacy-Template.md' : 'Datenschutz-Vorlage.md'), target: '_blank', rel: 'noopener' }, 'Vorlage mit Erklärungen'))),
     box('Zahlungsinfo', 'paymentText', { multi: true, max: 1000, ph: 'Kontoinhaber, IBAN, Zahlungsfrist …' },
       'Erscheint mit Betrag und Verwendungszweck in der Bestätigung. Die App bucht nichts ab.'),
   ];
@@ -632,7 +759,7 @@ function secMeals() {
     tariffCard(),
     draft.meals.offered ? el('div', { class: 'card vw-sec' },
       el('h3', { text: 'Auf der Pinnwand' }),
-      help('Welche Mahlzeiten es an welchem Tag gibt, legst du im Essensplan fest (Con › Essensplan). Die Küchenübersicht zählt daraus, wer wann mitisst. Wer die Anmeldung mit der Pinnwand verknüpft, sieht dort sein Essen aus der Anmeldung und muss nichts mehr eintragen. Für den Abreisetag kannst du im Essensplan eine Pflichtfrage für die Anmeldung anlegen, z. B. wer noch zu Mittag isst.'),
+      help('Welche Mahlzeiten es an welchem Tag gibt, legst du im Essensplan fest (Essen › Essensplan). Die Küchenübersicht zählt daraus, wer wann mitisst. Wer die Anmeldung mit der Pinnwand verknüpft, sieht dort sein Essen aus der Anmeldung und muss nichts mehr eintragen. Für den Abreisetag kannst du im Essensplan eine Pflichtfrage für die Anmeldung anlegen, z. B. wer noch zu Mittag isst.'),
       el('div', { class: 'actions' }, el('a', { class: 'btn btn-soft btn-sm', href: '#essensplan' }, 'Essensplan …'), el('a', { class: 'btn btn-soft btn-sm', href: '#kueche' }, 'Küche …'),
         el('a', { class: 'btn btn-ghost btn-sm', href: '#essensplan' }, 'Mittag am letzten Tag bei der Anmeldung abfragen …'))) : null);
 }
@@ -697,8 +824,8 @@ let list = null, listLoading = null, listErr = '', boardPeople = [], regFilter =
 const selRegs = new Set();
 let decideMode = null;
 const decideDraft = {
-  zusage: { subject: 'Zusage: {Con}', tpl: '', body: 'Hallo {Vorname},\n\ngute Nachricht: Du bist bei {Con} ({Con-Datum}) dabei!\n\n{Zahlung}\n\nViele Grüße\nDie Orga' },
-  warteliste: { subject: 'Deine Anmeldung zu {Con}: Warteliste', tpl: '', body: 'Hallo {Vorname},\n\nvielen Dank für deine Anmeldung zu {Con}. Leider sind alle Plätze vergeben – das tut uns sehr leid.\n\nWir haben dich auf die Warteliste gesetzt (Anmeldung {Nummer}). Wird ein Platz frei, melden wir uns sofort bei dir.\n\nViele Grüße\nDie Orga' },
+  zusage: { subject: T('Zusage: {Con}'), tpl: '', body: T('Hallo {Vorname},\n\ngute Nachricht: Du bist bei {Con} ({Con-Datum}) dabei!\n\n{Zahlung}\n\nViele Grüße\nDie Orga') },
+  warteliste: { subject: T('Deine Anmeldung zu {Con}: Warteliste'), tpl: '', body: T('Hallo {Vorname},\n\nvielen Dank für deine Anmeldung zu {Con}. Leider sind alle Plätze vergeben – das tut uns sehr leid.\n\nWir haben dich auf die Warteliste gesetzt (Anmeldung {Nummer}). Wird ein Platz frei, melden wir uns sofort bei dir.\n\nViele Grüße\nDie Orga') },
 };
 const openRegs = new Set();
 function loadList(force) {
@@ -711,10 +838,10 @@ function loadList(force) {
     .catch(e => { listErr = e.message; throw e; }).finally(() => { listLoading = null; render(); });
   return listLoading;
 }
-const ST = { pending: ['Eingegangen', 'draft'], confirmed: ['Angemeldet', 'active'], waitlist: ['Warteliste', 'draft'], ghost: ['Geghostet', 'ghost'], cancelled: ['Storniert', 'cancelled'] };
+const ST = { pending: ['Zu entscheiden', 'draft'], confirmed: ['Zugesagt', 'active'], waitlist: ['Warteliste', 'draft'], ghost: ['Geghostet', 'ghost'], cancelled: ['Storniert', 'cancelled'] };
 const DIET = { normal: '', veg: 'vegetarisch', vegan: 'vegan' };
 const plus1 = d => new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
-const whenTxt = ms => new Date(ms).toLocaleString('de-DE', { timeZone: list.timeZone, weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+const whenTxt = ms => new Date(ms).toLocaleString((window.CV?.locale || 'de-DE'), { timeZone: list.timeZone, weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fullName = p => p.firstName + ' ' + p.lastName + (p.nickname ? ' (' + p.nickname + ')' : '');
 function nightsTxt(days) {
   if (!days || !days.length) return 'keine Nächte';
@@ -740,9 +867,9 @@ function secRegs() {
   const S = list.summary, regs = list.registrations;
   const q = regQuery.trim().toLowerCase();
   const filters = [
-    ['active', 'Eingegangen, angemeldet, Warteliste', r => r.status === 'pending' || r.status === 'confirmed' || r.status === 'waitlist'],
-    ['pending', 'Eingegangen – noch keine Zusage', r => r.status === 'pending'],
-    ['confirmed', 'Angemeldet', r => r.status === 'confirmed'],
+    ['active', 'Zu entscheiden, zugesagt, Warteliste', r => r.status === 'pending' || r.status === 'confirmed' || r.status === 'waitlist'],
+    ['pending', 'Zu entscheiden – noch keine Zusage oder Warteliste', r => r.status === 'pending'],
+    ['confirmed', 'Zugesagt', r => r.status === 'confirmed'],
     ['waitlist', 'Warteliste', r => r.status === 'waitlist'],
     ['open', 'Noch nicht bezahlt', r => r.status === 'confirmed' && !r.paidMs && r.amount > 0],
     ...(regs.some(r => r.refund) ? [['refund', 'Rückzahlung offen', r => r.refund && (r.refund.state === 'due' || r.refund.state === 'open' || r.refund.state === 'late')]] : []),
@@ -752,40 +879,54 @@ function secRegs() {
       ['uninvited', 'Ohne Einladung', r => !r.invited && r.status !== 'cancelled']] : []),
     ['allergy', 'Mit Allergie', r => r.status !== 'cancelled' && r.persons.some(p => p.allergies)],
     ['noroom', 'Ohne Zimmer', r => r.status === 'confirmed' && r.persons.some(p => p.stay === 'night' && !p.lodgingId)],
-    ['night', 'Angemeldet mit Übernachtung', r => r.status === 'confirmed' && r.persons.some(p => p.stay === 'night')],
-    ['day', 'Angemeldet als Tagesgast', r => r.status === 'confirmed' && r.persons.some(p => p.stay !== 'night')],
-    ['meals', 'Angemeldet mit Essen', r => r.status === 'confirmed' && r.persons.some(p => p.meals)],
+    ['night', 'Zugesagt mit Übernachtung', r => r.status === 'confirmed' && r.persons.some(p => p.stay === 'night')],
+    ['day', 'Zugesagt als Tagesgast', r => r.status === 'confirmed' && r.persons.some(p => p.stay !== 'night')],
+    ['meals', 'Zugesagt mit Essen', r => r.status === 'confirmed' && r.persons.some(p => p.meals)],
     ['ghost', 'Geghostet', r => r.status === 'ghost'],
     ['cancelled', 'Storniert', r => r.status === 'cancelled'],
     ['all', 'Alle', () => true],
   ];
   if (!regFilter) regFilter = 'active'; // Standard: alles außer storniert/geghostet (Neues steht oben)
-  const f = filters.find(x => x[0] === regFilter) || filters[0];
+  const f = filters.find(x => x[0] === regFilter) || filters[0], base = f[0];
   let shown = regs.filter(f[2]).filter(r => !q || (r.ref + ' ' + r.email + ' ' + r.persons.map(fullName).join(' ')).toLowerCase().includes(q));
   // Warteliste in Anmelde-Reihenfolge (älteste zuerst), sonst neueste zuerst
   shown = regFilter === 'waitlist' ? shown.sort((a, b) => a.createdMs - b.createdMs) : shown.sort((a, b) => b.createdMs - a.createdMs);
-  // Zahl oben antippen = Liste danach filtern (nochmal = wieder Standard)
-  const chip = (t, key, cls) => statChip(t, regFilter === key, () => { regFilter = regFilter === key ? 'active' : key; render(); }, cls);
+  // Filter antippen = Liste danach filtern (nochmal = wieder Standard); die Zahl zählt Anmeldungen wie die Liste darunter
+  const count = key => { const x = filters.find(y => y[0] === key); return x ? regs.filter(x[2]).length : 0; };
+  const fchip = (key, label, opts = {}) => {
+    const n = count(key);
+    if (!n && !opts.always && regFilter !== key) return null;
+    return el('button', { type: 'button', class: 'fchip' + (regFilter === key ? ' on' : '') + (opts.attention && n ? ' attention' : ''), 'aria-pressed': String(regFilter === key),
+      'aria-label': label.replace(/^[^\p{L}\p{N}]+\s*/u, '') + ': ' + n + (n === 1 ? ' Anmeldung' : ' Anmeldungen') + (regFilter === key ? ' – angetippt: wieder alle zeigen' : ''), onclick: () => { regFilter = regFilter === key ? 'active' : key; render(); } },
+      el('span', { text: label }), el('span', { class: 'n', text: String(n) }));
+  };
+  const frow = (label, ...chips) => { const c = chips.filter(Boolean); return c.length ? el('div', { class: 'frow' }, el('span', { class: 'frow-l', text: label }), el('div', { class: 'fchips' }, c)) : null; };
+  // Überblick: nur Zahlen (Personen), nichts zum Antippen
+  const tile = (label, value, detail, cls) => el('div', { class: 'kpi' + (cls ? ' ' + cls : '') }, el('span', { class: 'kpi-l', text: label }), el('b', { class: 'kpi-v', text: value }), detail ? el('span', { class: 'kpi-d', text: detail }) : null);
+  const nightCount = regs.filter(r => r.status === 'confirmed').flatMap(r => r.persons).filter(p => p.stay === 'night').length;
+  const showGender = S.genders && (S.genders.m || S.genders.w || S.genders.d || (S.genders.unknown && list.askGender !== false));
+  const genderTxt = showGender && !(list.askGender === false && !(S.genders.m || S.genders.w || S.genders.d))
+    ? [S.genders.w + ' w', S.genders.m + ' m', S.genders.d ? S.genders.d + ' d' : '', S.genders.unknown ? S.genders.unknown + ' ohne Angabe' : ''].filter(Boolean) : [];
+  const nightDetail = genderTxt.concat(S.smokers ? [S.smokers + ' Raucher'] : []).join(' · ');
+  const perList = (ds, nums) => ds.map((d, i) => fmtDate(d).split(',')[0] + ' ' + nums[i]).join(' · ');
   const search = el('input', { type: 'search', id: 'reg-q', placeholder: 'Name, E-Mail oder Nummer', value: regQuery, 'aria-label': 'Anmeldungen durchsuchen',
     oninput: e => { regQuery = e.target.value; render(); } });
   return el('div', { class: 'vw-sec' },
     el('div', { class: 'card vw-sec' },
-      el('div', { class: 'stat' },
-        S.persons.pending ? chip(pers(S.persons.pending) + ' eingegangen – Zusage oder Warteliste fehlt', 'pending', 'allergy') : null,
-        chip(pers(S.persons.confirmed) + ' angemeldet', 'confirmed'),
-        list.nightPlaces ? chip('Übernachtung ' + list.registrations.filter(r => r.status === 'confirmed').flatMap(r => r.persons).filter(p => p.stay === 'night').length + ' / ' + list.nightPlaces, 'night') : null,
-        // Geschlecht nicht abgefragt und nichts gespeichert: keine „0 w · 0 m · 12 ohne Angabe“
-        S.genders && (S.genders.m || S.genders.w || S.genders.d || (S.genders.unknown && list.askGender !== false) || S.smokers) ? chip('Übernachtung: ' + (list.askGender === false && !(S.genders.m || S.genders.w || S.genders.d) ? [] : [S.genders.w + ' w', S.genders.m + ' m', S.genders.d ? S.genders.d + ' d' : '', S.genders.unknown ? S.genders.unknown + ' ohne Angabe' : '']).concat(S.smokers ? S.smokers + ' Raucher' : '').filter(Boolean).join(' · '), 'night') : null,
-        chip(pers(S.persons.waitlist) + ' auf der Warteliste', 'waitlist'),
-        S.persons.ghost ? chip(pers(S.persons.ghost) + ' geghostet', 'ghost') : null,
-        list.nights.length ? chip('Nächte: ' + list.nights.map((n, i) => fmtDate(n).split(',')[0] + ' ' + S.perNight[i]).join(' · '), 'night') : null,
-        S.perDay.some(Boolean) ? chip('Tagesgäste: ' + list.days.map((d, i) => fmtDate(d).split(',')[0] + ' ' + S.perDay[i]).join(' · '), 'day') : null,
-        S.meals.total ? chip('Essen ' + S.meals.total + ' (veg. ' + S.meals.veg + ', vegan ' + S.meals.vegan + ')', 'meals') : null,
-        S.noRoom ? chip(S.noRoom + ' ohne Zimmer', 'noroom') : null,
-        S.helpers ? chip(S.helpers + ' Helfer', 'helper') : null,
-        S.allergies ? chip('🌾 ' + S.allergies + ' mit Allergie', 'allergy', 'allergy') : null,
-        chip('Bezahlt ' + euroTxt(S.money.paid) + ' von ' + euroTxt(S.money.due) + (S.money.openCount ? ' · ' + S.money.openCount + ' offen' : ''), 'open')),
-      help('Zahl antippen: Die Liste unten zeigt nur diese Anmeldungen. Nochmal antippen zeigt wieder alle.'),
+      el('h3', { class: 'sub-h', text: 'Überblick' }),
+      el('div', { class: 'kpis' },
+        tile('Zugesagt', pers(S.persons.confirmed), [S.persons.pending ? S.persons.pending + ' zu entscheiden' : '', S.persons.waitlist ? S.persons.waitlist + ' auf der Warteliste' : ''].filter(Boolean).join(' · ')),
+        list.nightPlaces || nightCount ? tile('Übernachtung', list.nightPlaces ? nightCount + ' / ' + list.nightPlaces : String(nightCount), nightDetail) : null,
+        list.nights.length ? tile('Nächte', perList(list.nights, S.perNight), null, 'kpi-wide') : null,
+        S.perDay.some(Boolean) ? tile('Tagesgäste', perList(list.days, S.perDay), null, 'kpi-wide') : null,
+        S.meals.total ? tile('Essen', String(S.meals.total), 'veg. ' + S.meals.veg + ' · vegan ' + S.meals.vegan) : null,
+        tile('Bezahlt', euroTxt(S.money.paid), 'von ' + euroTxt(S.money.due) + (S.money.openCount ? ' · ' + S.money.openCount + ' offen' : ''))),
+      el('h3', { class: 'sub-h', text: 'Liste filtern' }),
+      el('div', { class: 'frows' },
+        frow('Stand', fchip('pending', 'Zu entscheiden', { attention: true }), fchip('confirmed', 'Zugesagt', { always: true }), fchip('waitlist', 'Warteliste'), fchip('ghost', 'Geghostet'), fchip('cancelled', 'Storniert')),
+        frow('Zu erledigen', fchip('open', 'Nicht bezahlt', { attention: true }), fchip('noroom', 'Ohne Zimmer', { attention: true }), fchip('refund', 'Rückzahlung offen', { attention: true })),
+        frow('Wer', fchip('night', 'Übernachtung'), fchip('day', 'Tagesgäste'), fchip('meals', 'Mit Essen'), fchip('helper', 'Helfer'), fchip('allergy', '🌾 Allergie'))),
+      help('Antippen zeigt unten nur diese Anmeldungen, nochmal antippen wieder alle. Die Zahlen bei den Filtern zählen Anmeldungen, der Überblick zählt Personen. Weitere Filter (z. B. mit oder ohne Einladung) in der Auswahl über der Liste.'),
       list.accessOpen && mods().konten ? el('div', { class: 'warn', role: 'note' }, el('span', { text: list.accessOpen + (list.accessOpen === 1 ? ' bezahlte Anmeldung hat' : ' bezahlte Anmeldungen haben') + ' noch keinen Pinnwand-Zugang (von vor den Konten). ' }),
         el('button', { class: 'btn btn-primary btn-sm', type: 'button', disabled: list.mailReady ? null : true, onclick: async e => {
           if (!confirm('Allen ' + list.accessOpen + ' bezahlten Anmeldungen ohne Zugang jetzt die Zugangs-Mail schicken (Benutzername + Link zum Passwort-Festlegen)?')) return;
@@ -794,10 +935,10 @@ function secRegs() {
         } }, 'Zugang an alle schicken'), list.mailReady ? null : el('span', { class: 'help', text: ' Erst den E-Mail-Versand einrichten – oder je Anmeldung „Zugang schicken“ (zeigt Links zum Weitergeben).' })) : null),
     el('div', { class: 'reg-tools' }, search,
       el('select', { 'aria-label': 'Filter', onchange: e => { regFilter = e.target.value; render(); } },
-        filters.map(([k, t, fn]) => el('option', { value: k, selected: k === regFilter ? true : null }, t + ' (' + regs.filter(fn).length + ')'))),
+        filters.map(([k, t, fn]) => el('option', { value: k, selected: k === base ? true : null }, t + ' (' + regs.filter(fn).length + ')'))),
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => loadList(true).catch(e => toast(e.message, 6000)) }, 'Neu laden')),
     decideBar(shown),
-    regFilter !== 'active' ? el('h3', { class: 'list-h' }, f[1] + ' (' + shown.length + ')', ' ', el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { regFilter = 'active'; render(); } }, 'Filter aufheben')) : null,
+    base !== 'active' ? el('h3', { class: 'list-h' }, f[1] + ' (' + shown.length + ')', ' ', el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { regFilter = 'active'; render(); } }, 'Filter aufheben')) : null,
     shown.length ? el('div', { class: 'regs' }, shown.map((r, i) => regCard(r, regFilter === 'waitlist' ? i + 1 : 0)))
       : el('p', { class: 'help', text: regs.length ? 'Keine Anmeldung passt zu Filter oder Suche.' : 'Noch keine Anmeldungen.' }),
     el('p', { class: 'help' }, 'Jemanden selbst eintragen (z. B. ohne Internet): auf der ', el('a', { href: '/c/' + SLUG + '/anmeldung', target: '_blank', rel: 'noopener' }, 'Anmeldeseite'),
@@ -832,8 +973,8 @@ function decideBar(shown) {
       el('label', { class: 'checks' }, el('input', { type: 'checkbox', checked: all ? true : null, onchange: e => { selectable.forEach(r => e.target.checked ? selRegs.add(r.id) : selRegs.delete(r.id)); render(); } }),
         all ? 'Alle abwählen' : 'Alle hier auswählen (' + selectable.length + ')'),
       el('b', { text: picked.length ? picked.length + ' ausgewählt' : 'Anmeldungen links anhaken' })),
-    el('div', { class: 'actions' },
-      // gewählter Schritt grün hinterlegt; nochmal tippen schließt ihn wieder
+    // Knöpfe erst, wenn etwas angehakt ist; gewählter Schritt grün hinterlegt, nochmal tippen schließt ihn wieder
+    !picked.length ? null : el('div', { class: 'actions' },
       el('button', { class: 'btn ' + (decideMode === 'zusage' ? 'btn-primary' : 'btn-soft'), type: 'button', 'aria-pressed': String(decideMode === 'zusage'), disabled: z.length ? null : true,
         onclick: () => { decideMode = decideMode === 'zusage' ? null : 'zusage'; render(); } }, 'Zusage + Zahlungsaufforderung' + (z.length ? ' (' + z.length + ')' : '')),
       el('button', { class: 'btn ' + (decideMode === 'warteliste' ? 'btn-primary' : 'btn-soft'), type: 'button', 'aria-pressed': String(decideMode === 'warteliste'), disabled: w.length ? null : true,
@@ -880,7 +1021,7 @@ const mailTargets = r => [{ email: r.email, label: (r.persons[0] ? r.persons[0].
 function mailButton(r) {
   if (!list.mailReady) return el('a', { class: 'btn btn-soft btn-sm', href: 'mailto:' + r.email, title: 'Öffnet dein Mailprogramm (der Mailversand der App ist nicht eingerichtet)' }, '✉️ Mail schreiben');
   return el('button', { class: 'btn btn-soft btn-sm', type: 'button', 'aria-expanded': String(!!(mailOpen && mailOpen.id === r.id)), onclick: () => {
-    mailOpen = mailOpen && mailOpen.id === r.id ? null : { id: r.id, to: r.email, draft: { subject: '{Con}: ', tpl: '', body: 'Hallo {Vorname},\n\n\n\nViele Grüße\nDie Orga' } };
+    mailOpen = mailOpen && mailOpen.id === r.id ? null : { id: r.id, to: r.email, draft: { subject: T('{Con}: '), tpl: '', body: T('Hallo {Vorname},\n\n\n\nViele Grüße\nDie Orga') } };
     openRegs.add(r.id); render();
   } }, '✉️ Mail schreiben');
 }
@@ -935,7 +1076,7 @@ function regCard(r, pos) {
       el('span', { class: 'reg-ref', text: (pos ? pos + '. ' : '') + r.ref }),
       el('span', { class: 'reg-names' }, el('b', { text: names[0] || '–' }), names.length > 1 ? ' + ' + (names.length - 1) : null,
         r.persons.some(p => p.allergies) ? el('span', { class: 'allergy-tag', title: r.persons.filter(p => p.allergies).map(p => fullName(p) + ': ' + p.allergies).join(' · '), text: '🌾 Allergie!' }) : null,
-        el('small', { text: 'angemeldet ' + whenTxt(r.createdMs) + (r.invited ? ' · mit Einladung' : '') + (r.status !== 'confirmed' && r.statusMs !== r.createdMs ? ' · ' + stTxt.toLowerCase() + ' seit ' + whenTxt(r.statusMs) : '') })),
+        el('small', { text: 'angemeldet ' + whenTxt(r.createdMs) + (r.invited ? ' · mit Einladung' : '') + (r.status !== 'confirmed' && r.statusMs !== r.createdMs ? ' · ' + T(stTxt).toLowerCase() + ' seit ' + whenTxt(r.statusMs) : '') })),
       el('span', { class: 'badge ' + stCls, text: stTxt }),
       el('span', { class: 'reg-money' + (r.paidMs || r.helper ? ' paid' : ''), text: r.helper ? 'Helfer · kostenlos' : r.refund ? REFUND_SHORT[r.refund.state] : (r.paidMs ? '✓ ' : '') + euroTxt(r.amount) }),
       el('span', { class: 'chev', 'aria-hidden': 'true', text: '›' })));
@@ -966,7 +1107,7 @@ function regCard(r, pos) {
     el('div', { class: 'actions' }, statusButtons(r))));
   // ✉️ direkt neben dem Namen: Mail an diese Anmeldung (klappt die Karte mit dem Mailfeld auf)
   const quick = list.mailReady ? el('button', { class: 'btn btn-ghost btn-sm reg-mail', type: 'button', title: 'Mail an ' + r.email, 'aria-label': 'Mail an ' + (names[0] || r.email),
-      onclick: () => { mailOpen = { id: r.id, to: r.email, draft: { subject: '{Con}: ', tpl: '', body: 'Hallo {Vorname},\n\n\n\nViele Grüße\nDie Orga' } }; openRegs.add(r.id); render(); } }, '✉️')
+      onclick: () => { mailOpen = { id: r.id, to: r.email, draft: { subject: T('{Con}: '), tpl: '', body: T('Hallo {Vorname},\n\n\n\nViele Grüße\nDie Orga') } }; openRegs.add(r.id); render(); } }, '✉️')
     : el('a', { class: 'btn btn-ghost btn-sm reg-mail', href: 'mailto:' + r.email, title: 'Mail an ' + r.email + ' (Mailprogramm)', 'aria-label': 'Mail an ' + (names[0] || r.email) }, '✉️');
   return el('div', { class: 'reg-row' }, pick || el('span'), d, quick);
 }
@@ -1023,7 +1164,7 @@ function roomSelect(p, label) {
     for (const r of t.rooms) {
       const std = r.beds ?? t.beds, max = r.maxBeds ?? std, full = r.used >= max && r.id !== p.lodgingId;
       g.append(el('option', { value: r.id, selected: r.id === p.lodgingId ? true : null, disabled: full ? true : null },
-        r.label + ' (' + r.used + '/' + std + (max > std ? ', bis ' + max : '') + ')' + (full ? ' voll' : r.used >= std && r.id !== p.lodgingId ? ' – über Belegung' : '')));
+        r.label + ' (' + r.used + '/' + std + (max > std ? ', bis ' + max : '') + ')' + (full ? ' voll' : r.used >= std && r.id !== p.lodgingId ? ' – Normalbelegung voll, Zusatzbett' : '')));
     }
     if (t.rooms.length) sel.append(g);
   }
@@ -1188,9 +1329,9 @@ const escH = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': 
 function printList(title, head, rows, o = {}) {
   const w = window.open('', '_blank');
   if (!w) { toast('Bitte Pop-ups für diese Seite erlauben.', 6000); return; }
-  const stamp = new Date().toLocaleString('de-DE', { timeZone: list.timeZone, day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const stamp = new Date().toLocaleString((window.CV?.locale || 'de-DE'), { timeZone: list.timeZone, day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   w.document.write('<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + escH(title) + '</title><style>' +
-    '@page{size:A4 landscape;margin:12mm 12mm 14mm;@bottom-left{content:' + JSON.stringify(list.conName + ' · ' + title + ' · Stand ' + stamp).replace(/</g, '\\3c ') + ';font:8pt system-ui,sans-serif;color:#555}@bottom-right{content:"Seite " counter(page) " von " counter(pages);font:8pt system-ui,sans-serif;color:#555}}body{font:11pt/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;margin:16px}h1{font-size:17pt;margin:0 0 2px}p{margin:0 0 12px;color:#555;font-size:9.5pt}' +
+    '@page{size:A4 landscape;margin:12mm 12mm 14mm;@bottom-left{content:' + JSON.stringify(list.conName + ' · ' + (window.CV ? CV.t(title) : title) + (window.CV && CV.lang === 'en' ? ' · as of ' : ' · Stand ') + stamp).replace(/</g, '\\3c ') + ';font:8pt system-ui,sans-serif;color:#555}@bottom-right{content:' + (window.CV && CV.lang === 'en' ? '"Page " counter(page) " of " counter(pages)' : '"Seite " counter(page) " von " counter(pages)') + ';font:8pt system-ui,sans-serif;color:#555}}body{font:11pt/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;margin:16px}h1{font-size:17pt;margin:0 0 2px}p{margin:0 0 12px;color:#555;font-size:9.5pt}' +
     'table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:6px 7px;text-align:left;vertical-align:top}th{background:#eee;font-size:9.5pt}tr{break-inside:avoid}td.box{width:16mm;text-align:center;font-size:14pt}' +
     '.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin:0 0 12px}.head p{margin:0}.legend{font-size:9pt;color:#333;border:1px solid #bbb;border-radius:4px;padding:2px 7px;white-space:nowrap}' +
     'tr.grp{break-after:avoid}tr.grp th{background:#ddd;font-size:10.5pt;text-align:left;padding:6px 7px}body.compact{font-size:9.5pt}body.compact th,body.compact td{padding:4px 5px}body.compact td.box{width:11mm;font-size:13pt}td.na{text-align:center;color:#999}thead{display:table-header-group}' +
@@ -1304,8 +1445,8 @@ function secExport() {
 let inv = null, invErr = null, invLoading = null, invFrom = '', invScope = '', invLines = '', invResult = null, invHelper = false;
 /** Prüfseite vor dem Versand: { what, count, example, send } – erst dort wird wirklich verschickt. */
 let invReview = null;
-const invDraft = { subject: 'Einladung: {Con}', tpl: '',
-  body: 'Hallo {Vorname},\n\nwir laden dich herzlich ein:\n\n{Con}\n{Con-Datum}\n\nWir würden uns freuen, dich wiederzusehen!' };
+const invDraft = { subject: T('Einladung: {Con}'), tpl: '',
+  body: T('Hallo {Vorname},\n\nwir laden dich herzlich ein:\n\n{Con}\n{Con-Datum}\n\nWir würden uns freuen, dich wiederzusehen!') };
 /** Vor dem Abschicken: was der Server sicher ablehnen würde, gleich hier melden. */
 const invCheck = () => { const p = problems('einladung', [invDraft.subject, invDraft.body]); if (p.length) { toast('Nicht verschickt: ' + p.join('; ') + '.', 8000); return false; } return true; };
 function loadInv(force) {
@@ -1376,8 +1517,8 @@ function secInvites() {
       inv.invites.length ? el('details', { class: 'more' }, el('summary', { text: 'Alle Einladungen (' + inv.invites.length + ')' }),
         el('div', { class: 'persons' }, inv.invites.map(x => el('div', { class: 'per' },
           el('div', { class: 'per-h' }, el('b', { text: x.name || x.email }), el('small', { text: x.email })),
-          el('div', { class: 'help', text: [INV_ST[x.status] || x.status, x.sentMs ? new Date(x.sentMs).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
-            x.remindedMs ? 'erinnert ' + new Date(x.remindedMs).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
+          el('div', { class: 'help', text: [INV_ST[x.status] || x.status, x.sentMs ? new Date(x.sentMs).toLocaleString((window.CV?.locale || 'de-DE'), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
+            x.remindedMs ? 'erinnert ' + new Date(x.remindedMs).toLocaleString((window.CV?.locale || 'de-DE'), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
             x.registered ? 'angemeldet ✓' : '', x.optout ? 'möchte keine Einladungen mehr' : ''].filter(Boolean).join(' · ') }))))) : help('Noch keine Einladungen verschickt.')));
 }
 
@@ -1423,7 +1564,7 @@ function reviewPage() {
     meals.offered ? yes('Verpflegung', 'Übernachtung: ' + ({ none: 'keine', optional: 'wählbar', included: 'immer dabei' }[meals.overnight] || 'immer dabei') + (s.dayGuests ? ' · Tagesgäste: ' + ({ none: 'keine', optional: 'wählbar', required: 'immer dabei' }[meals.dayGuests] || '') : ''), '#essen') : no('Verpflegung', 'kein Essen über die Anmeldung', '#essen'),
     meals.offered ? (meals.veg || meals.vegan ? yes('Ernährungsform', [meals.veg ? 'vegetarisch' : '', meals.vegan ? 'vegan' : ''].filter(Boolean).join(', ') + ' zur Auswahl', '#essen') : no('Ernährungsform', 'vegetarisch/vegan nicht zur Auswahl', '#essen')) : null,
     yes('Allergien, Unverträglichkeiten', 'freiwilliger Freitext (immer)', null),
-    sq.length ? yes('Essensfrage bei der Anmeldung', sq.map(q => q.title + (q.editUntilMs ? ' (änderbar bis ' + new Date(q.editUntilMs).toLocaleDateString('de-DE') + ')' : ' (danach nur Orga)')).join(' · '), '#essensplan') : no('Essensfrage bei der Anmeldung', 'z. B. Mittag am letzten Tag – nicht gestellt', '#essensplan'),
+    sq.length ? yes('Essensfrage bei der Anmeldung', sq.map(q => q.title + (q.editUntilMs ? ' (änderbar bis ' + new Date(q.editUntilMs).toLocaleDateString((window.CV?.locale || 'de-DE')) + ')' : ' (danach nur Orga)')).join(' · '), '#essensplan') : no('Essensfrage bei der Anmeldung', 'z. B. Mittag am letzten Tag – nicht gestellt', '#essensplan'),
     s.minors ? yes('„Unter 18“', 'mit volljähriger Aufsichtsperson', '#anmeldung') : no('„Unter 18“', 'wird nicht abgefragt', '#anmeldung'),
     yes('Einladungen zu künftigen Cons', 'Pflichtfrage ja/nein (immer)', null),
     priced ? yes('Preise', [s.dayGuests ? 'Tagesgast ' + euroTxt(s.prices.dayGuest) + '/Tag' : '', s.overnight ? (s.roomChoice === false || s.priceByType === false ? 'Übernachtung ' + euroTxt(s.prices.night) + '/Nacht' : 'Übernachtung je Zimmerart') : ''].filter(Boolean).join(' · '), '#essen') : no('Preise', 'alles kostenlos', '#essen'),

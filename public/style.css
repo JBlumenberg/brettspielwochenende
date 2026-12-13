@@ -94,3 +94,59 @@ dialog .card{box-shadow:none;border:0}
 .toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;box-shadow:var(--shadow-lg);max-width:calc(100vw - 32px)}
 
 @media (max-width:520px){.grid2{grid-template-columns:1fr}.top{padding-top:14px}.btn{padding:0 14px}}
+
+/* Startseite: Admin-Knöpfe je Con – „Verwaltung“ plus Menü „⋯“ */
+.con-acts{justify-content:flex-start;margin-top:6px;gap:6px;position:relative}
+.con-menu{position:absolute;top:calc(100% + 4px);left:0;z-index:4;display:grid;gap:2px;min-width:200px;padding:6px;background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--shadow)}
+.con-menu[hidden]{display:none}
+.con-menu .btn{justify-content:flex-start;width:100%}
+/* Einstellungen der Con-Verwaltung */
+.set-nav{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 16px}
+.set-nav a{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:6px 14px;border:1px solid var(--border);border-radius:999px;color:var(--text);text-decoration:none;font-size:14px;font-weight:600;background:var(--surface)}
+.set-nav a:hover{background:var(--surface-2)}
+.set-nav a[aria-current=page]{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-ink)}
+.set-body{display:grid;gap:12px}
+.set-body>h3{margin:0;font-size:20px}
+.set-body>.help{margin:-6px 0 4px}
+.narrow-only{display:none}
+@media (max-width:560px){.wide-only{display:none!important}.narrow-only{display:inline-flex}}
+
+/* Sprache umschalten (i18n.js): Flagge der aktiven Sprache */
+.lang-btn{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.lang-flag{width:27px;height:18px;border-radius:3px;box-shadow:0 0 0 1px rgba(128,128,128,.6);display:block;flex:none}
+.lang-x{width:auto!important;padding:0 9px;align-self:flex-start;margin-top:4px}
+[data-lang-switch]{display:contents}
+/* Auswahl als Karte (z. B. Sprache für alle) */
+.radio-card{display:flex;align-items:center;gap:10px;min-height:48px;padding:10px 16px;border:1px solid var(--border-strong);border-radius:12px;cursor:pointer;background:var(--bg)}
+.radio-card:has(input:checked){border-color:var(--brand);box-shadow:0 0 0 2px var(--brand) inset}
+.radio-card input{width:20px;height:20px;margin:0;accent-color:var(--brand)}
+/* Vorabprüfung (pruefung.js) */
+.pf-dlg{width:min(600px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
+.pf-dlg .card{margin:0;display:grid;gap:10px}
+.pf-box{border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.45}
+.pf-crit{background:var(--danger-soft)}
+.pf-tip{background:var(--gold-soft)}
+.pf-list{margin:4px 0 0;padding-left:18px;display:grid;gap:6px}
+.pf-link{white-space:nowrap}
+.pf-confirm{display:flex;gap:10px;align-items:flex-start;font-size:14px}
+.pf-confirm input{margin-top:3px}
+.pf-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+/* Neue Con aus Vorlage: Vorschau der verschobenen Termine */
+.tpl-list{margin:6px 0;padding-left:20px;display:grid;gap:4px;font-size:14.5px}
+.tpl-list s{color:var(--muted)}
+.tpl-warn{background:var(--gold-soft);border-radius:12px;padding:10px 14px;font-size:14px}
+/* Kennzahlen */
+.kz-h{margin:10px 0 2px;font-size:15px}
+.kz-fact{display:inline-block;margin-right:14px}
+.kz-games{border-collapse:collapse;font-size:14px;margin:6px 0;width:100%}
+.kz-games th,.kz-games td{text-align:left;padding:4px 8px;border-bottom:1px solid var(--border)}
+.kz-games td:not(:first-child),.kz-games th:not(:first-child){text-align:right}
+.kz-scroll{overflow-x:auto}
+.kz-cmp th{vertical-align:bottom;white-space:nowrap}
+.kz-cmp td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.kz-bars{display:grid;gap:6px;margin:6px 0 12px}
+.kz-bar{display:grid;grid-template-columns:minmax(8em,14em) 1fr 3em;gap:8px;align-items:center;font-size:14px}
+.kz-bar-l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kz-bar b{text-align:right;font-variant-numeric:tabular-nums}
+.kz-bar-t{height:12px;border-radius:6px;background:var(--surface-2,rgba(127,127,127,.15));overflow:hidden}
+.kz-bar-f{display:block;height:100%;border-radius:6px;background:var(--brand,#2e9e5a)}
