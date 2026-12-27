@@ -4,7 +4,7 @@ import type { Menu } from '../essen/essensplan';
 import { modulesOf } from '../../modulkatalog';
 import { ApiError, json, readBody } from '../../http';
 import { sha256Hex } from '../../crypto';
-import { type ConRow, type PersonRow, bump, logStmt, personOf, range, requireOrga, settingsOf, reauthLive } from '../../con';
+import { type ConRow, type PersonRow, bump, runBump, logStmt, personOf, range, requireOrga, settingsOf, reauthLive } from '../../con';
 import { mealPlanOf } from '../essen/plan';
 import { line, multiline, nameKey, personName, nickname as nickInput } from '../../rules';
 import { findPerson } from './people';
@@ -44,9 +44,8 @@ export async function addMessage(req: Request, env: Env, con: ConRow) {
 }
 export async function deleteMessage(req: Request, env: Env, con: ConRow) {
   await requireOrga(req, env, con);
-  const r = await env.DB.prepare('DELETE FROM messages WHERE id = ? AND con_id = ?').bind(String((await readBody(req)).id ?? ''), con.id).run();
+  const r = await runBump(env, con.id, env.DB.prepare('DELETE FROM messages WHERE id = ? AND con_id = ?').bind(String((await readBody(req)).id ?? ''), con.id));
   if (!r.meta.changes) fail(404, 'Diese Mitteilung gibt es nicht mehr.');
-  await bump(env, con.id).run();
   return json(await infosOf(env, con));
 }
 /** „Gelesen bis“ je Gerät (Kennung als Hash). Ohne atMs nur lesen. Nie rückwärts, nie in die Zukunft. */

@@ -304,7 +304,10 @@ export async function personOf(req: Request, env: Env, con: ConRow, required = t
   return { ...p, tokenHash: h };
 }
 
+/** Stand der Pinnwand hochzählen. Gehört zu jeder Änderung an etwas, das buildPart (board.ts) zeigt – sonst bleibt die Anzeige alt. */
 export const bump = (env: Env, conId: string) => env.DB.prepare('UPDATE cons SET rev = rev + 1 WHERE id = ?').bind(conId);
+/** Eine einzelne Änderung samt Hochzählen: beides oder nichts, auch wenn die Datenbank dazwischen abbricht. */
+export const runBump = async (env: Env, conId: string, stmt: D1PreparedStatement) => (await env.DB.batch([stmt, bump(env, conId)]))[0];
 export const logStmt = (env: Env, a: { con: string; table?: string | null; action: string; person?: string; actor?: string; details?: string; game?: string }) =>
   env.DB.prepare('INSERT INTO activity (con_id, table_id, action, person, actor, details, game, at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(a.con, a.table ?? null, a.action, a.person ?? '', a.actor ?? '', a.details ?? '', a.game ?? '', Date.now());

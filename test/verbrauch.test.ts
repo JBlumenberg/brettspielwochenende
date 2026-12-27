@@ -5,7 +5,7 @@ import { call, con } from './hilfen-anmeldung';
 /* Verbrauch bei Cloudflare: Schlüssel prüfen und sicher aufbewahren, Tageswerte zusammenzählen. Cloudflare ist hier nachgebaut. */
 const DB = (env as any).DB, P = 'admin/verbrauch', KONTO = 'a1b2c3d4e5f60718293a4b5c6d7e8f90', GUT = 'cfut_NurStatistikenLesen_0123456789abcdef', orig = globalThis.fetch;
 const tag = (i: number) => new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
-type Cf = { konten?: unknown[]; konten403?: boolean; mehr?: boolean; aus?: boolean; abos?: unknown[] | null; je?: { date: string; read?: number; written?: number; requests?: number; live?: number }[]; graph?: { status: number; body: unknown } };
+type Cf = { konten?: unknown[]; konten403?: boolean; mehr?: 'db' | 'app' | 'namen' | 'gesperrt'; aus?: boolean; abos?: unknown[] | null; je?: { date: string; read?: number; written?: number; requests?: number; live?: number }[]; graph?: { status: number; body: unknown } };
 let rufe: { url: string; auth: string; body: string }[] = [];
 const werte = { data: { viewer: { accounts: [{
   db: [{ sum: { rowsRead: 3_000_000, rowsWritten: 40_000 }, dimensions: { date: tag(0) } }, { sum: { rowsRead: 900_000, rowsWritten: 2_969 }, dimensions: { date: tag(0) } }, { sum: { rowsRead: 170_330, rowsWritten: 780 }, dimensions: { date: tag(1) } }, { sum: { rowsRead: 5, rowsWritten: 5 }, dimensions: { date: '2020-01-01' } }],
@@ -21,7 +21,11 @@ function cloudflare(o: Cf = {}) {
     if (url.endsWith('/graphql') && o.je) { const { from, to } = JSON.parse(String(init?.body)).variables, l = o.je.filter(x => x.date >= from && x.date <= to), sum = (f: (x: any) => object) => l.map(x => ({ sum: f(x), dimensions: { date: x.date } }));
       return Response.json({ data: { viewer: { accounts: [{ db: sum(x => ({ rowsRead: x.read || 0, rowsWritten: x.written || 0 })), app: sum(x => ({ requests: x.requests || 0 })), live: sum(x => ({ requests: x.live || 0 })) }] } }, errors: null }); }
     if (url.endsWith('/graphql')) return o.graph ? Response.json(o.graph.body, { status: o.graph.status }) : Response.json(werte);
-    return o.mehr ? Response.json({ success: true, result: [] }) : Response.json({ success: false, errors: [{ code: 10000, message: 'Authentication error' }] }, { status: 403 });
+    // Ohne das Recht antwortet Cloudflare je nach Liste mit 403 oder mit „erfolgreich“ und leerer Liste: Beides heißt „darf nicht“
+    const nein = () => Response.json({ success: false, errors: [{ code: 10000, message: 'Authentication error' }] }, { status: 403 }), liste = (l: unknown[]) => Response.json({ success: true, errors: [], result: l });
+    if (url.includes('/d1/database?')) return o.mehr === 'gesperrt' ? nein() : liste(o.mehr === 'db' ? [{ uuid: 'u', name: 'db' }] : []);
+    if (url.endsWith('/workers/scripts')) return o.mehr === 'gesperrt' ? nein() : liste(o.mehr === 'app' || o.mehr === 'namen' ? [{ id: 'meine-app' }] : []);
+    return url.endsWith('/workers/scripts/meine-app/settings') && o.mehr === 'app' ? Response.json({ success: true, result: { bindings: [] } }) : nein();
   }) as typeof fetch;
 }
 let T: { token: string }; beforeAll(async () => { T = { token: await con() }; });
@@ -64,8 +68,11 @@ it('Verbrauch: ungeeignete Schlüssel werden mit klarem Grund abgelehnt und nich
   expect(await versuch({ graph: { status: 200, body: { data: null, errors: [{ message: 'not authorized for that account' }] } } })).toEqual(nein);
   expect(await versuch({ konten: [] })).toEqual([400, expect.stringContaining('Konto-ID'), true]);
   expect(await versuch({ konten: [{ id: KONTO }, { id: KONTO.replace('a', 'b') }] })).toEqual([400, expect.stringContaining('Konto-ID'), true]);
-  expect(await versuch({ mehr: true })).toEqual([400, expect.stringContaining('darf mehr als nötig'), undefined]);
+  expect(await versuch({ mehr: 'db' })).toEqual([400, expect.stringContaining('Er kommt auch an die Datenbank.'), undefined]);
+  expect(await versuch({ mehr: 'app' })).toEqual([400, expect.stringContaining('Er kommt auch an die App bei Cloudflare.'), undefined]);
   expect(await versuch({ aus: true })).toEqual([502, expect.stringContaining('antwortet gerade nicht'), undefined]);
+  // Genau die zwei nötigen Rechte: angenommen, egal ob Cloudflare leere Listen, eine Sperre oder nur Namen zurückgibt
+  for (const mehr of [undefined, 'gesperrt', 'namen'] as const) { cloudflare({ mehr }); const r = await call(P, { token: GUT }, T); expect([mehr, r.status, r.data.configured, r.data.error]).toEqual([mehr, 200, true, undefined]); await call(P, { off: true }, T); }
   // mit Konto-ID klappt es auch, wenn Cloudflare das Konto nicht verrät
   cloudflare({ konten: [] }); expect((await call(P, { token: GUT, account: KONTO.toUpperCase() }, T)).data.configured).toBe(true); expect(rufe.some(x => x.url.includes('/accounts?'))).toBe(false);
   await call(P, { off: true }, T);

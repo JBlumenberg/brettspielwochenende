@@ -164,6 +164,7 @@ export async function restoreBackup(env: Env, id: string) {
   const saved = new Map(results.map(r => [r.tbl, JSON.parse(r.cols) as string[]]));
   if (!saved.has('cons')) fail(409, 'Diese Sicherung enthält keine Con.');
   const before = await createBackup(env, 'vorher');
+  const top = (await env.DB.prepare('SELECT MAX(rev) AS n FROM cons').first<{ n: number | null }>())?.n || 0;
   const jobs = [...now.values()].filter(t => !LEDGER.has(t.name));
   const at = (cols: string[], c: string) => `json_extract(j.value, '$[${cols.indexOf(c)}]')`;
   const from = `FROM backup_parts p, json_each(p.data) j WHERE p.backup_id = ?1 AND p.tbl = ?2`;
@@ -192,6 +193,8 @@ export async function restoreBackup(env: Env, id: string) {
     env.DB.prepare('DELETE FROM orga_keys WHERE key_hash IN (SELECT id FROM erased)'), // gesperrte Links bleiben gesperrt
     env.DB.prepare('DELETE FROM kitchen_keys WHERE key_hash IN (SELECT id FROM erased)'),
     env.DB.prepare('DELETE FROM trash WHERE id IN (SELECT id FROM registrations)'),
+    // Der Stand jeder Con wird nie kleiner: Offene Seiten und der Zwischenspeicher der Pinnwand erkennen daran, dass sich etwas geändert hat
+    env.DB.prepare('UPDATE cons SET rev = MAX(rev, ?) + 1').bind(top),
   ]);
   return before;
 }

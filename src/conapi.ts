@@ -13,7 +13,7 @@ import { expenseCreate, expenseChange, expenseList, receiptDownload } from './mo
 import { myInvoicePdf, rechnungCancel, rechnungCreate, rechnungOverview, rechnungPdf, rechnungPreview, rechnungSaveCfg, rechnungSaveIssuer, rechnungSend } from './module/rechnung/rechnung';
 import { langOf } from './i18n/i18n';
 import { ARCHIVED_MSG, loadCon, orgaOf, type ConRow } from './con';
-import { board, buildBoard } from './module/pinnwand/board';
+import { board } from './module/pinnwand/board';
 import { changePin, identify, logoutPerson, me, orgaPeople, orgaSetPin, updateMe, peopleList, orgaCreatePerson, resolveName } from './module/pinnwand/people';
 import { decideReport, report, reports, rulesGet, rulesSave } from './module/pinnwand/meldungen';
 import { addPlayer, createTable, drawGroups, editTable, explain, join, joinWaitlist, leave, leaveWaitlist, removeSeat, setStatus, updateComment } from './module/pinnwand/tables';
@@ -264,7 +264,7 @@ export async function handleConApi(req: Request, env: Env, url: URL, slug: strin
   const res = await withModules(req, env, { kind: 'con', path: rest, con }, () => route(req, env, url, con, rest));
   if (req.method === 'POST' && res.ok) {
     if (MESSAGE.test(rest)) { const to = res.headers.get('x-notify'); res.headers.delete('x-notify'); if (to) await notifyPersons(env, con.id, to.split(',')); }
-    else if (!QUIET.has(rest) && !/^(orga\/)?(anmeldung|einladung|rundmail|textbausteine|rezeptsammlung|rechnungen|ausgaben)/.test(rest) && !/^konto\//.test(rest)) await notify(env, con.id); // Anmeldung ändert die Pinnwand nicht
+    else if (!QUIET.has(rest) && !/^(orga\/)?(anmeldung|einladung|rundmail|textbausteine|rezeptsammlung|rechnungen|ausgaben)/.test(rest) && !/^konto\//.test(rest)) await notify(env, con.id); // Anmeldung ändert dort höchstens Kocheinträge: kommt beim nächsten Nachfragen (bump), ohne Signal bei jedem Andrang
   }
   return res;
 }

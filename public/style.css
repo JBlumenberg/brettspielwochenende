@@ -93,6 +93,7 @@ form{display:grid;gap:14px}
 .f{display:grid;gap:6px}
 .f label,.lbl{font-weight:700;font-size:14px}
 /* Eingabe, die so nicht gespeichert würde: Meldung gleich unter dem Feld (public/pruefregeln.js) */
+.err.f-dup{display:none}
 .f-err{margin:0;color:var(--danger);font-size:13.5px;font-weight:650;line-height:1.4}
 input[aria-invalid=true],textarea[aria-invalid=true],select[aria-invalid=true]{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
 [role=radiogroup][aria-invalid=true],fieldset[aria-invalid=true],input[type=checkbox][aria-invalid=true]{outline:2px solid var(--danger);outline-offset:3px;border-radius:12px}input[type=checkbox][aria-invalid=true]{border-radius:4px}

@@ -328,6 +328,7 @@ export async function regDelete(req: Request, env: Env, con: ConRow, id: string)
       ...guard, await trashStmt(env, con, reg.id, label, who.admin ? 'Admin' : 'Orga'), keepPaymentsStmt(env, con.id, reg.id), ...revokeAccessStmts(env, reg.id), deleteCookStmt(env, con.id, reg.id),
       env.DB.prepare('DELETE FROM registrants WHERE registration_id = ?').bind(reg.id),
       env.DB.prepare('DELETE FROM registrations WHERE id = ?').bind(reg.id),
+      bump(env, con.id), // Kocheinträge verschwinden von der Pinnwand
     ]);
   });
   await reauthLive(env, [con.id]);

@@ -75,11 +75,13 @@ it('Mitspielen, Warteliste und Spiel: zweiter Versuch nach Überlast legt nichts
   const log = async (action: string) => (await DB.prepare('SELECT COUNT(*) AS n FROM activity WHERE table_id = ? AND action = ?').bind(id, action).first()).n;
   const plaetze = async () => (await DB.prepare('SELECT kind FROM seats WHERE table_id = ? ORDER BY kind').bind(id).all()).results.map((x: any) => x.kind);
   // Platz ist gespeichert, danach bricht die Datenbank weg: 503, der nächste Versuch heilt es
-  const bricht = (was: RegExp) => { let n = 0; return zaehlend((sql, art) => { if (was.test(sql) && art !== 'batch' && !n) { n = 1; return; } if (n === 1 && /INSERT INTO activity/.test(sql)) { n = 2; throw new Error(VOLL); } }); };
+  const bricht = (was: RegExp) => { let n = 0; return zaehlend(sql => { if (was.test(sql) && !n) { n = 1; return; } if (n === 1 && /INSERT INTO activity/.test(sql)) { n = 2; throw new Error(VOLL); } }); };
   const p = '/api/' + C + 'tables/' + id;
   // zaehlend wirft bei batch erst nach dem Speichern: Protokoll steht dann schon, es darf beim zweiten Mal nicht noch einmal kommen
   const erst = await senden(bricht(/INSERT INTO seats/), p + '/join', { body: { once }, headers: kopf(a) }); expect([erst.status, erst.data.busy]).toEqual([503, true]);
   expect(await plaetze()).toEqual(['player']);
+  // … und die Pinnwand zeigt ihn schon, auch ohne zweiten Versuch
+  expect((await call(C + 'board', undefined, { headers: kopf(a) })).data.tables.find((t: any) => t.id === id).players.length).toBe(1);
   for (let i = 0; i < 2; i++) expect((await call(C + 'tables/' + id + '/join', { once }, { headers: kopf(a) })).status).toBe(200);
   expect([await plaetze(), await log('beigetreten')]).toEqual([['player'], 1]);
   // Anderer Vorgang, alte Seite ohne Schlüssel oder fremde Person mit demselben Schlüssel: wie bisher abgelehnt

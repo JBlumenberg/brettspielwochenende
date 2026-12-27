@@ -13,6 +13,8 @@ const HEADERS = {
 };
 
 export const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), { status, headers: HEADERS });
+/** Antwort aus schon fertigem JSON-Text. */
+export const jsonText = (text: string): Response => new Response(text, { headers: HEADERS });
 
 /** Datenbank kurz überlastet oder Verbindung zu ihr abgerissen (D1): kein Programmfehler, gleich noch einmal versuchen hilft. */
 export const dbBusy = (e: unknown) => /D1 DB is overloaded|queued for too long|object to be reset|Network connection lost/i.test(String((e as Error)?.message ?? e));

@@ -25,6 +25,14 @@ function mark(at, text, beside) {
   const off = () => { on.removeAttribute('aria-invalid'); if (m) m.remove(); if (old) on.setAttribute('aria-describedby', old); else on.removeAttribute('aria-describedby'); box.removeEventListener('input', off); box.removeEventListener('change', off); flags.delete(on); };
   box.addEventListener('input', off); box.addEventListener('change', off); flags.set(on, off);
 }
+/** Die Meldung steht schon am Feld: denselben Text nicht noch einmal im Kasten zeigen. Bekommt der Kasten etwas Neues, ist er wieder da. */
+function tuck(box, text) {
+  if (!box || box.classList.contains('f-dup') || box.querySelector('a,button,input')) return; // i18n-ok: Selektor
+  box.classList.add('f-dup');
+  const o = new MutationObserver(() => { if (box.textContent.replace(/\s+/g, ' ').trim() === text && atField(text)) return; o.disconnect(); box.classList.remove('f-dup'); });
+  o.observe(box, { childList: true, characterData: true, subtree: true });
+}
+const atField = text => [...document.querySelectorAll('.f-err')].some(x => seen(x) && x.textContent === text);
 export const unflag = on => flags.get(on)?.();
 export function unflagAll(root = document) { for (const [on, off] of [...flags]) if (!on.isConnected || root.contains(on)) off(); }
 /** Kurzer Text für ein leeres oder falsch ausgefülltes Feld. */
@@ -70,11 +78,13 @@ function find(msg, box) {
   return null;
 }
 function show(node, again) {
-  const msg = (node.textContent || '').replace(/\s+/g, ' ').trim(); if (!act || act.own || !msg || msg.length > 260 || !seen(node) || !ASKS.test(msg) || OTHER.test(msg)) return;
-  const box = node.matches('.err') ? node : null; if ([...document.querySelectorAll('.f-err')].some(x => seen(x) && x.textContent === msg)) return; // steht schon am Feld
+  const msg = (node.textContent || '').replace(/\s+/g, ' ').trim(), box = node.matches('.err') ? node : null;
+  if (msg && seen(node) && atField(msg)) return tuck(box, msg); // steht schon am Feld
+  if (!act || act.own || !msg || msg.length > 260 || !seen(node) || !ASKS.test(msg) || OTHER.test(msg)) return;
   const hit = find(msg, box); if (!hit) return;
   if (!again) unflagAll();
   const f = hit.at.closest('.f') || hit.at; mark(hit.at, msg, box && (box.nextElementSibling === f || box.previousElementSibling === f || (f !== hit.at && f.contains(box))) ? box : null);
+  if (atField(msg)) tuck(box, msg);
   if (blank(hit.at)) for (const i of hit.root.querySelectorAll('input[required],textarea[required],select[required]')) if (i !== hit.at && isText(i) && seen(i) && blank(i)) mark(i, gapText(i)); // i18n-ok: Selektor
   go(hit.at);
   if (!again) setTimeout(() => { if (!hit.at.isConnected && act) show(node, true); }, 350); // die Seite hat sich inzwischen neu gezeichnet

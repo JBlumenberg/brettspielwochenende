@@ -111,6 +111,20 @@ export async function usageStatus(env: Env, owner: boolean, lang: Lang, now = Da
   } catch (e) { if (e instanceof ApiError) return json({ ...base, error: t(e.message, lang) }); throw e; } // die Seite zeigt trotzdem die Größe der Datenbank
 }
 
+/**
+ * Ein Schlüssel, der auch an Datenbank oder App herankommt, gehört nicht in die Datenbank – auch nicht verschlüsselt.
+ * Ob eine Liste „erfolgreich“ ist, sagt dabei nichts: Ohne das Recht kann Cloudflare auch mit einer leeren Liste antworten. In diesem Konto
+ * gibt es aber mindestens die Datenbank und die App dieser Instanz, wer sie lesen darf, sieht also Einträge. Bei der App genügt auch das
+ * nicht (die bloße Liste ist harmlos), erst ihre Einstellungen zeigen echten Zugriff.
+ */
+async function onlyStatistics(token: string, account: string) {
+  const list = async (path: string) => { const r = await ask('/accounts/' + account + path, token); return r.data?.success === true && Array.isArray(r.data.result) ? r.data.result as { id?: unknown }[] : []; };
+  const [dbs, apps] = await Promise.all([list('/d1/database?per_page=10'), list('/workers/scripts')]);
+  if (dbs.length) throw new ApiError(400, 'Dieser Schlüssel darf mehr als nötig: Er kommt auch an die Datenbank. Bitte lege einen eigenen an, der nur die Rechte „Account Analytics: Read“ und „Billing: Read“ hat.');
+  const id = String(apps[0]?.id ?? '');
+  if (id && (await ask('/accounts/' + account + '/workers/scripts/' + encodeURIComponent(id) + '/settings', token)).data?.success === true) throw new ApiError(400, 'Dieser Schlüssel darf mehr als nötig: Er kommt auch an die App bei Cloudflare. Bitte lege einen eigenen an, der nur die Rechte „Account Analytics: Read“ und „Billing: Read“ hat.');
+}
+
 /** Schlüssel prüfen und verschlüsselt speichern (nur Haupt-Admin). Angenommen wird nur einer, der sonst nichts darf. */
 export async function saveUsageKey(env: Env, b: Record<string, unknown>, lang: Lang, now = Date.now()) {
   if (b.off === true) { await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(KEY).run(); cache = null; return usageStatus(env, true, lang, now); }
@@ -124,9 +138,7 @@ export async function saveUsageKey(env: Env, b: Record<string, unknown>, lang: L
     account = String(list[0].id);
   }
   const usage = await load(token, account, now);
-  // Ein Schlüssel, der auch Datenbank oder App lesen oder ändern darf, gehört nicht in die Datenbank – auch nicht verschlüsselt
-  const more = await Promise.all(['/d1/database?per_page=1', '/workers/scripts'].map(p => ask('/accounts/' + account + p, token)));
-  if (more.some(r => r.data?.success === true)) throw new ApiError(400, 'Dieser Schlüssel darf mehr als nötig. Bitte lege einen eigenen an, der nur die Rechte „Account Analytics: Read“ und „Billing: Read“ hat.');
+  await onlyStatistics(token, account);
   let enc: string;
   try { enc = await sealSecret(env.SETUP_CODE, token, PURPOSE); } catch (e) { throw new ApiError(400, (e as Error).message); }
   await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(KEY, JSON.stringify({ enc, account } satisfies Saved)).run();

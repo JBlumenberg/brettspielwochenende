@@ -2,6 +2,16 @@
 
 Neue Versionen übernehmen: siehe [docs/Update.md](docs/Update.md).
 
+## 0.93.4 – 27. Dezember 2026
+
+### Behoben
+
+- **Pinnwand braucht viel weniger Datenbank:** Bisher stellte der Server die Pinnwand bei jedem Öffnen neu aus der Datenbank zusammen. Jetzt geschieht das in der Regel nur noch einmal je Änderung, und auch das liest viel weniger. Bei 120 Personen und 120 Tischen sind es 1.462 statt 5.194 Zeilen, jedes weitere Öffnen kostet nur noch 7. Damit reicht das Tageslimit des kostenlosen Cloudflare-Tarifs für deutlich größere Cons. Angezeigt wird weiterhin immer der neueste Stand; gemerkt wird die Pinnwand nur kurz im Arbeitsspeicher, nie dauerhaft.
+- **Verbrauch: passender Lese-Schlüssel wurde abgelehnt:** Auch mit genau den zwei vorgesehenen Rechten hieß es „Dieser Schlüssel darf mehr als nötig“. Die App prüft jetzt, ob der Schlüssel wirklich an die Datenbank oder an die App bei Cloudflare herankommt, und sagt im Zweifel, an was von beidem.
+- **Fehlermeldung stand doppelt da:** Dieselbe Meldung erschien unter dem Feld und noch einmal im roten Kasten darunter. Jetzt steht sie nur noch am Feld, in allen Formularen.
+- **Kocheinträge blieben auf offenen Seiten stehen:** Trug jemand beim Anmelden etwas fürs gemeinsame Kochen ein oder wurde eine Anmeldung gelöscht, sahen andere das auf einer schon geöffneten Pinnwand erst nach dem Neuladen oder nach der nächsten Änderung an einem Tisch. Jetzt kommt es von selbst, spätestens nach wenigen Minuten. Dasselbe gilt für das Löschen aller Anmeldedaten, für Raumskizzen und für das Wiederherstellen aus Papierkorb oder Sicherung.
+- **Datenbank bricht mitten im Speichern ab:** Beim Mitspielen, auf der Warteliste, beim Regelerklären, im Programm und bei Rezepten konnte eine Änderung gespeichert sein, ohne dass die anderen sie gleich sahen. Beides geschieht jetzt in einem Schritt.
+
 ## 0.93.3 – 27. Dezember 2026
 
 ### Neu

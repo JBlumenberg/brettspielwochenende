@@ -1,7 +1,7 @@
 import type { Env } from '../../env';
 import { afterwards, guarded, onceId } from '../../folge';
 import { ApiError, json, readBody } from '../../http';
-import { type ConRow, type PersonRow, type Range, EXTRA_KEYS, boardClosed, extrasText, bump, liveTableFields, display, logStmt, needBoard, orgaOf, personOf, range, settingsOf, when } from '../../con';
+import { type ConRow, type PersonRow, type Range, EXTRA_KEYS, boardClosed, extrasText, bump, runBump, liveTableFields, display, logStmt, needBoard, orgaOf, personOf, range, settingsOf, when } from '../../con';
 import { zonedMs } from '../../tz';
 import { DEFAULT_DURATION, duration, durationText, hasCoLead, isQuiz, line, makeGroups, maxPlayers, MAX_DESCRIPTION, MAX_WAITLIST, multiline, nameKey, personName, tableClock } from '../../rules';
 import { findPerson } from './people';
@@ -250,7 +250,7 @@ export async function explain(req: Request, env: Env, con: ConRow, id: string) {
   if (endOf(t) <= Date.now()) fail(409, 'Diese Partie ist schon vorbei.');
   if (!t.explain_need || !liveTableFields(con).explainer) fail(409, 'Für diesen Tisch wird niemand zum Erklären gesucht.');
   // Nur eintragen, wenn noch niemand erklärt – Prüfung und Eintrag in EINER Anweisung
-  const r = await env.DB.prepare("UPDATE game_tables SET explainer_id = ?, explainer_ms = ? WHERE id = ? AND explain_need = 1 AND explainer_id IS NULL AND status != 'deleted'").bind(p.id, Date.now(), t.id).run();
+  const r = await runBump(env, con.id, env.DB.prepare("UPDATE game_tables SET explainer_id = ?, explainer_ms = ? WHERE id = ? AND explain_need = 1 AND explainer_id IS NULL AND status != 'deleted'").bind(p.id, Date.now(), t.id));
   if (!r.meta.changes) fail(409, 'Hier erklärt schon jemand die Regeln.');
   await env.DB.batch([logStmt(env, { con: con.id, table: t.id, action: 'erklaert', person: p.name, actor: p.name, game: t.game }), bump(env, con.id)]);
   await explainerPush(env, con, t, p.id);
@@ -287,7 +287,7 @@ export async function join(req: Request, env: Env, con: ConRow, id: string) {
     if (s) fail(409, s.kind === 'wait' ? 'Du stehst hier schon auf der Warteliste.' : 'Du bist hier bereits eingetragen.');
     const comment = multiline(b.comment, 200);
     let changes = 0;
-    try { changes = (await seatIfFree(env, t.id, p.id, comment, 'self', id2).run()).meta.changes; }
+    try { changes = (await runBump(env, con.id, seatIfFree(env, t.id, p.id, comment, 'self', id2))).meta.changes; }
     catch (e) { if (!isUnique(e)) throw e; if (!b.once || (await ownSeat(env, t, p))?.id !== id2) fail(409, 'Du bist hier bereits eingetragen.'); changes = 1; } // zweimal zugleich abgeschickt
     if (!changes) fail(409, 'Leider ist der Tisch inzwischen voll. Du kannst dich auf die Warteliste setzen.', { full: true });
   }
@@ -320,9 +320,9 @@ export async function joinWaitlist(req: Request, env: Env, con: ConRow, id: stri
     if (c.waiting >= MAX_WAITLIST) fail(409, 'Die Warteliste ist voll (' + MAX_WAITLIST + ' Personen).');
     const comment = multiline(b.comment, 200);
     // Platz auf der Liste nur, wenn noch einer frei ist – Prüfung und Eintrag in EINER Anweisung
-    const added = await env.DB.prepare(`INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms)
+    const added = await runBump(env, con.id, env.DB.prepare(`INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms)
       SELECT ?1, ?2, ?3, 'wait', ?4, 'self', ?5 WHERE (SELECT COUNT(*) FROM seats WHERE table_id = ?2 AND kind = 'wait') < ?6`)
-      .bind(id2, t.id, p.id, comment, Date.now(), MAX_WAITLIST).run().catch(async e => {
+      .bind(id2, t.id, p.id, comment, Date.now(), MAX_WAITLIST)).catch(async e => {
         if (!isUnique(e)) throw e;
         if (!b.once || (await ownSeat(env, t, p))?.id !== id2) fail(409, 'Du bist hier bereits eingetragen.');
         return { meta: { changes: 1 } }; // zweimal zugleich abgeschickt

@@ -282,7 +282,7 @@ test('Neu laden ganz oben: Die Seite bleibt oben, die Filterzeile sichtbar', asy
 test('Verwaltung: Fehlendes steht am Feld – neue Con, Programmpunkt, Rezept', async ({ open }) => {
   const p = await open('admin', '/#/neu'), leer = p.locator('input[name=n-mode][value=leer]'); await p.locator('input[name=n-mode][value=leer], #n-from').first().waitFor({ state: 'attached' }); if (await leer.count()) { await leer.check({ force: true }); await p.locator('form.wiz [type=submit]').click(); }
   await p.locator('#n-from').waitFor(); await p.locator('form.wiz [type=submit]').click();
-  await expect(p.locator('.f:has(#n-name) .f-err')).toHaveText('Bitte einen Namen für die Con eingeben.'); await expect(p.locator('#n-name')).toBeFocused(); await clean(p);
+  await expect(p.locator('.f:has(#n-name) .f-err')).toHaveText('Bitte einen Namen für die Con eingeben.'); await expect(p.getByText('Bitte einen Namen für die Con eingeben.').filter({ visible: true })).toHaveCount(1); await expect(p.locator('#n-name')).toBeFocused(); await clean(p);
   await p.fill('#n-name', 'Probe-Con'); await p.locator('#n-name').blur(); await expect(p.locator('.f:has(#n-name) .f-err')).toHaveCount(0);
   await p.goto(V + '#programm'); await p.locator('main button:visible', { hasText: 'Programmpunkt' }).first().click(); await p.locator('main button:visible', { hasText: 'Programmpunkt anlegen' }).click();
   await expect(p.locator('main .f-err')).toHaveText('Bitte einen Titel eingeben.'); await clean(p); await p.keyboard.type('Quiz'); await expect(p.locator('main .f-err')).toHaveCount(0);
@@ -679,15 +679,27 @@ test('Verbrauch: Balken und Säulen, Einrichten mit Konto-ID, Schlüssel entfern
   await expect(p.getByRole('meter')).toHaveCount(1); await expect(p.locator('#vb-acc')).toBeHidden(); await expect(p.locator('.vb-steps a')).toHaveAttribute('href', /^https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?permissionGroupKeys=.*account_analytics.*read.*billing.*read/);
   await expect(p.locator('#vb-plan')).toHaveAttribute('href', 'https://dash.cloudflare.com/?to=/:account/workers/plans');
   await p.locator('#vb-key').fill('k'.repeat(40)); await p.getByRole('button', { name: 'Verbinden' }).click();
+  await expect(p.getByText('Bitte trage zusätzlich die Konto-ID ein.').filter({ visible: true })).toHaveCount(1);
   await expect(p.locator('#vb-acc')).toBeFocused(); await expect(p.locator('#vb-key')).toHaveValue('k'.repeat(40)); await p.locator('#vb-acc').fill('a'.repeat(32)); await p.getByRole('button', { name: 'Verbinden' }).click();
   await expect(p.getByRole('meter')).toHaveCount(5); expect(sent[1]).toEqual({ token: 'k'.repeat(40), account: 'a'.repeat(32) }); await expect(p.locator('#vb-key')).toHaveCount(0);
   await expect(p.getByRole('meter', { name: 'Gelesene Zeilen' })).toHaveAttribute('aria-valuenow', '79'); await expect(p.locator('.vb-row.near')).toContainText('Wird knapp'); await expect(p.locator('.vb-row.full')).toContainText('Fast aufgebraucht');
   await expect(p.locator('.vb-row.near')).toContainText('3,97 Mio. von 5 Mio.'); await expect(p.locator('.vb-row.near')).toContainText('noch 1,03 Mio.');
   // Säulen: Höhe = Anteil an der Tagesgrenze, über der Grenze nicht höher als die Linie
   const h = await p.locator('.vb-col').evaluateAll(l => l.map(x => Math.round(x.getBoundingClientRect().height))), top = h[4]; expect(h[5] / top).toBeCloseTo(0.92, 1); expect(h[6] / top).toBeCloseTo(0.79, 1); expect(h[0]).toBeLessThan(5);
-  await p.locator('label:has(#vb-m-written)').click(); await expect(p.locator('#vb-m-written')).toBeFocused(); await expect(p.locator('.vb-limit')).toHaveText('Tageslimit: 100.000'); await expect(p.locator('.vb-cols li').last()).toContainText('96 %');
+  // Mit der Tastatur: Safari gibt einem angeklickten Auswahlpunkt keinen Fokus. Er muss nach dem Neuzeichnen auf dem gewählten Punkt bleiben
+  await p.locator('#vb-m-written').focus(); await p.keyboard.press('Space'); await expect(p.locator('#vb-m-written')).toBeChecked(); await expect(p.locator('#vb-m-written')).toBeFocused(); await expect(p.locator('.vb-limit')).toHaveText('Tageslimit: 100.000'); await expect(p.locator('.vb-cols li').last()).toContainText('96 %');
   expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   p.on('dialog', d => d.accept()); await p.getByRole('button', { name: 'Schlüssel entfernen' }).click(); await expect(p.locator('#vb-key')).toBeVisible(); expect(sent[2]).toEqual({ off: true });
+});
+
+test('Fehlermeldung steht nur am Feld, nicht noch einmal im Kasten; ein neuer Text im Kasten ist wieder zu sehen', async ({ open }) => {
+  const p = await open('admin', '/#/', { allow: [400] }), viel = 'Dieser Schlüssel darf mehr als nötig: Er kommt auch an die Datenbank. Bitte lege einen eigenen an, der nur die Rechte „Account Analytics: Read“ und „Billing: Read“ hat.', aus = 'Cloudflare antwortet gerade nicht. Bitte versuche es später noch einmal.';
+  let text = viel; await p.route('**/api/admin/verbrauch', r => r.request().method() === 'GET' ? r.fulfill({ json: { owner: true, configured: false, limits: { read: 5e6, written: 1e5, requests: 1e5, live: 1e5 }, size: 1e6, sizeLimit: 5e8 } }) : r.fulfill({ status: 400, json: { error: text } }));
+  await p.goto('/#/einstellungen/verbrauch'); const key = p.locator('#vb-key'), go = p.getByRole('button', { name: 'Verbinden' }), mal = t => p.getByText(t).filter({ visible: true });
+  await key.fill('k'.repeat(40)); await go.click(); await expect(p.locator('.f:has(#vb-key) .f-err')).toHaveText(viel); await expect(mal(viel)).toHaveCount(1); await expect(key).toBeFocused();
+  await go.click(); await expect(p.locator('.f:has(#vb-key) .f-err')).toHaveText(viel); await expect(mal(viel)).toHaveCount(1); // gleicher Fehler noch einmal
+  text = aus; await go.click(); await expect(mal(aus)).toHaveCount(1); // anderer Fehler
+  text = viel; await key.fill('x'.repeat(40)); await expect(p.locator('.f:has(#vb-key) .f-err')).toHaveCount(0); await go.click(); await expect(mal(viel)).toHaveCount(1); await expect(mal(aus)).toHaveCount(0);
 });
 
 test('Verbrauch: bezahlter Tarif zeigt den Abrechnungsmonat, unbekannter Tarif einen Hinweis', async ({ open }) => {
