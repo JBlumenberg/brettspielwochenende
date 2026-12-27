@@ -1,10 +1,16 @@
-import { DEMO_PLAN, DEMO_PLAN_2 } from './raumplan-bild';
+// @ts-ignore – reines JavaScript-Modul
+import { RULES_DE } from '../../public/regeln-vorlage.js';
+import { currency, symbol } from '../currency';
+import { A4, Pdf } from '../pdf';
+import type { Expense } from '../module/ausgaben/records';
+import { DEMO_PLAN, DEMO_PLAN_2, DEMO_SKETCH } from './raumplan-bild';
 import type { Env } from '../env';
 import { gameKey, nameKey } from '../rules';
 import { datePlus, zonedMs } from '../tz';
 import { sha256Hex } from '../crypto';
 import { sealSecret } from '../mailsend';
 import { defaultRegSettings } from '../module/anmeldung/registration';
+import { BUILTINS } from '../module/pinnwand/quickpicks';
 
 /**
  * Demo-Daten: eine laufende Con (gestern bis übermorgen – die Tage wandern mit, die Demo ist also immer „mitten in der Con“)
@@ -13,13 +19,56 @@ import { defaultRegSettings } from '../module/anmeldung/registration';
  * Vorbild: tools/testdaten. E-Mails enden auf .invalid – an solche Adressen geht nie eine Mail.
  */
 export const DEMO_SLUG = 'demo';
+/** Pinnwand-Person des Demo-Admins: „Als Demo-Admin ausprobieren“ verbindet das Gerät damit (POST /api/demo/person). */
+export const DEMO_PLAYER = { name: 'Demo-Admin', first: 'Demo', last: 'Admin' };
 /** Fester Orga-Link der Demo: /c/demo?admin=<DEMO_ORGA_KEY> (die Demo ist ohnehin öffentlich). */
 export const DEMO_ORGA_KEY = 'demo-orga-zum-ausprobieren';
+/** Feste Küchen-Links der Demo: ohne und mit Namen (nur erfundene Personen). */
+export const DEMO_KITCHEN_KEYS = [['demo-kueche-ohne-namen-ansehen', 'Küchenteam', 0], ['demo-kueche-mit-namen-ansehen', 'Küchenleitung', 1]] as const;
 const TZ = 'Europe/Berlin';
 
 /** Stand der Demo-Daten – erhöhen, wenn neue Funktionen Demo-Daten bekommen: Nach einem Update setzt sich die Demo dann beim
  *  nächsten Zeitplan-Lauf (alle 20 Minuten) von selbst neu auf, statt erst in der nächsten Nacht. */
-export const DEMO_DATA_VERSION = '0.56.2';
+export const DEMO_DATA_VERSION = '0.92.0';
+
+/** Die Helfer zahlen nichts. Die Con zahlt für sie an die Herberge, die Küche und für die Anreise. */
+async function seedExpenses(add: (sql: string, ...args: unknown[]) => void, conId: string, today: string, now: number, team: string[]) {
+  const rows: [string, Expense['category'], string, number, string, number, 'paid'|'open'|'cancelled'][] = [
+    ['01','venue','Jugendherberge Musterstadt',78000,'Saal und Gästezimmer, ohne die separat berechneten Helferzimmer.',-14,'paid'],
+    ['02','insurance','Muster-Assekuranz',4500,'Veranstalterhaftpflicht für vier Tage.',-10,'paid'],
+    ['03','food','Musterküche',24500,'Verpflegung der Gäste ohne Helferteam.',-4,'paid'],
+    ['04','materials','Druckerei Spielstein',3750,'Namensschilder und Tischpläne.',-3,'paid'],
+    ['05','helpers','Jugendherberge Musterstadt',12000,`Helferzimmer für ${team.join(' und ')}: je drei Nächte, keine Teilnahmebeiträge.`, -2,'paid'],
+    ['06','helpers','Musterküche',4800,'Verpflegung für zwei kostenlose Helfer, separat abgerechnet.',-1,'paid'],
+    ['07','travel',team[0],3600,'Helferfahrt zum Aufbau: Bahnticket erstattet.',0,'paid'],
+    ['08','travel',team[1],2400,'Doppelt erfasste Fahrt zum Aufbau.',-1,'cancelled'],
+    ['09','travel',team[1],2400,'Helferfahrt zum Aufbau: Bus und Regionalbahn erstattet.',-1,'paid'],
+    ['10','other','Hausservice Musterstadt',6500,'Endreinigung nach der Con – Zahlung noch offen.',0,'open'],
+  ];
+  for (const [ref,category,payee,amount,note,offset,status] of rows) {
+    const id = crypto.randomUUID(), number = 'MUSTER-A-' + ref, date = datePlus(today,offset);
+    const paid = status === 'paid', cancelled = status === 'cancelled';
+    let content = '', hash = '';
+    if (ref === '07') {
+      const pdf = new Pdf(A4,{ title:'MUSTER – Fahrtkostenerstattung' }), p = pdf.addPage();
+      p.text(48,64,'MUSTER – Demo-Con',{size:18,bold:true});
+      p.text(48,90,'Erfundener Beleg zum Ausprobieren. Kein Zahlungsnachweis.',{size:11});
+      p.line(48,112,545,112);
+      p.text(48,146,'Fahrtkostenerstattung · '+number,{size:14,bold:true});
+      p.text(48,176,date+' · '+payee);
+      p.text(48,202,note);
+      p.text(48,236,'Erstattet: '+(amount/100).toLocaleString('de-DE',{style:'currency',currency:currency()}),{size:13,bold:true});
+      p.text(48,270,'Die Teilnahme ist kostenlos. Nur die Erstattung zählt hier als Ausgabe.');
+      const bytes = pdf.build();
+      content = btoa(String.fromCharCode(...bytes));
+      hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(bytes))),b=>b.toString(16).padStart(2,'0')).join('');
+    }
+    add(`INSERT INTO expenses (id,con_id,con_name,category,date,number,payee,note,amount,currency,paid_date,paid_recorded_ms,created_ms,cancelled_ms,cancel_reason,receipt,receipt_hash)
+      VALUES (?,?,'Demo-Con',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,conId,category,date,number,payee,note,amount,currency(),paid ? date : '',
+      paid ? now : null,now,cancelled ? now : null,cancelled ? 'Doppelte Erfassung – nur MUSTER-A-09 zählt.' : '',content ? 'pdf' : '',hash);
+    if (content) add('INSERT INTO expense_files (expense_id,content) VALUES (?,?)',id,content);
+  }
+}
 
 export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedStatement[]> {
   const out: D1PreparedStatement[] = [];
@@ -29,13 +78,15 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)];
   const chance = (p: number) => rnd() < p;
   const id = () => crypto.randomUUID();
+  // Räume und Tische behalten beim Zurücksetzen ihre Kennung: Wer die Pinnwand gerade offen hat, sieht weiter die Raumpläne (und Tisch-Links bleiben gültig)
+  const fest = (kind: 'a' | 'b', i: number) => '00000000-0000-4000-8000-0000000' + kind + String(i + 1).padStart(4, '0');
 
   const today = new Date(now).toLocaleDateString('sv-SE', { timeZone: TZ });
   const days = [-1, 0, 1, 2].map(n => datePlus(today, n)), nights = days.slice(0, -1);
   const C = id(), C2 = id();
-  // Essenszeiten: zeigen die Infos und die Überschneidungs-Hinweise beim Mitspielen und Tisch eröffnen
+  // Essenszeiten mit Beginn und Ende (Essensplan „in einem Zeitraum“): zeigen die Infos, „Mein Plan“ und die Überschneidungs-Hinweise beim Mitspielen und Tisch eröffnen
   const essen: Record<string, Record<string, string>> = {};
-  days.forEach((d, i) => { essen[d] = { ...(i ? { fruehstueck: '8:30–10:00 Uhr', mittag: '12:30 Uhr' } : {}), ...(i < 3 ? { abend: '18:30–19:30 Uhr' } : {}) }; });
+  days.forEach((d, i) => { essen[d] = { ...(i ? { fruehstueck: '08:30–10:00', mittag: '12:30–13:30' } : {}), ...(i < 3 ? { abend: '18:30–19:30' } : {}) }; });
   // Automatisch löschen (läuft in der Demo nie – die Nacht setzt zurück): zeigt die Löschfristen im Datenschutztext
   const autoPurge = { sensitive: 3, messages: 14, regs: 90, board: 90 };
   // Essensplan (welche Mahlzeiten es gibt) und Speiseplan für zwei Abende
@@ -43,26 +94,39 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   const menu = { [days[1]]: { abend: { normal: 'Gulasch mit Spätzle', veg: 'Pilzgulasch mit Spätzle', vegan: 'Linsen-Dal mit Reis' } },
     [days[2]]: { mittag: { normal: 'Lasagne', veg: 'Gemüselasagne', vegan: 'Gemüselasagne (vegan)' } } };
   // Tisch-Felder: Tisch aus der Liste, Schwierigkeit und „Ich erkläre die Regeln“ (Spielpartner finden)
-  const settings = { boardClosed: false, tableFields: { spot: true, multiDayAll: true, level: true, explains: true, roomPlan: true }, essen, mealPlan, menu, autoPurge, printContact: 'Mia, Jonas oder Lea' };
+  const settings = { theme: 'himmel-minze', boardClosed: false, tableFields: { spot: true, multiDayAll: true, level: true, explains: true, explainer: true, roomPlan: true }, essen, mealTimeMode: 'span', mealPlan, menu, autoPurge, printContact: 'Mia, Jonas oder Lea', place: 'Jugendherberge Musterstadt\nBurgweg 1\n12345 Musterstadt',
+    boardRules: { text: RULES_DE, contact: 'orga@example.invalid (nur ein Beispiel)' },
+    // Rechnungen: in der Demo eingeschaltet, alles ausdrücklich als MUSTER gekennzeichnet (Aussteller siehe unten)
+    modules: { rechnung: true, ausgaben: true },
+    rechnung: { variant: 'de', taxMode: 'none', taxRate: 19, taxNote: 'MUSTER: Hier stünde z. B. der Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“', dueDays: 14, auto: 'off',
+      intro: 'MUSTER-Rechnung mit erfundenen Daten – bitte nichts überweisen. Vielen Dank für Ihre Anmeldung zur Demo-Con. Wir stellen Ihnen die Teilnahme wie folgt in Rechnung:', outro: 'Das ist nur ein Muster, damit du siehst, wie eine Rechnung aussieht.' } };
   add(`INSERT INTO cons (id, slug, name, subtitle, first_day, last_day, start_time, end_time, time_zone, status, settings, created_ms, rev)
-       VALUES (?, ?, 'Demo-Con', 'Zum Ausprobieren – wird jede Nacht zurückgesetzt', ?, ?, '15:00', '14:00', ?, 'active', ?, ?, 1)`,
-    C, DEMO_SLUG, days[0], days[3], TZ, JSON.stringify(settings), now);
+       VALUES (?, ?, 'Demo-Con', 'Zum Ausprobieren – wird jede Nacht zurückgesetzt', ?, ?, '15:00', '14:00', ?, 'active', ?, ?, ?)`,
+    C, DEMO_SLUG, days[0], days[3], TZ, JSON.stringify(settings), now, Math.floor(now / 1000)); // rev steigt mit jedem Zurücksetzen: offene Seiten übernehmen nur einen höheren Stand
   const summer = datePlus(today, 180);
   add(`INSERT INTO cons (id, slug, name, subtitle, first_day, last_day, start_time, end_time, time_zone, status, settings, created_ms, rev)
        VALUES (?, 'demo-sommer', 'Demo-Con Sommer', 'Entwurf fürs nächste Mal', ?, ?, '16:00', '14:00', ?, 'draft', '{}', ?, 1)`, C2, summer, datePlus(summer, 2), TZ, now);
 
+  // Rechnungsaussteller der Demo (gilt für die Instanz; die Demo setzt ihn bei jedem Zurücksetzen neu): alles als MUSTER erkennbar
+  add('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'rechnung_aussteller', JSON.stringify({ name: 'MUSTER – Demo-Verein e. V.', address: 'Musterweg 1\n12345 Musterstadt\nDeutschland', email: 'orga@demo-con.invalid', phone: '', website: '',
+    taxNo: '00/000/00000 (Muster)', vatId: '', bank: 'Musterbank', iban: 'DE00 0000 0000 0000 0000 00', bic: 'MUSTDEXXXXX', footer: 'MUSTER – Demodaten, keine echte Rechnung', numberPrefix: 'MUSTER-{JJJJ}-' }));
+
   // Orga-Link (fester Schlüssel, siehe DEMO_ORGA_KEY)
   const enc = await sealSecret(env.SETUP_CODE, DEMO_ORGA_KEY, 'orga-link').catch(() => null);
   add('INSERT INTO orga_keys (key_hash, con_id, label, created_ms, key_enc) VALUES (?, ?, ?, ?, ?)', await sha256Hex(DEMO_ORGA_KEY), C, 'Demo-Orga', now, enc);
+  for (const [k, label, names] of DEMO_KITCHEN_KEYS) add('INSERT INTO kitchen_keys (key_hash, con_id, label, names, created_ms, key_enc) VALUES (?, ?, ?, ?, ?, ?)', await sha256Hex(k), C, label, names, now, await sealSecret(env.SETUP_CODE, k, 'kuechen-link').catch(() => null));
 
   // Anmeldung: offen bis zum letzten Tag, Plätze vergibt die Orga, Verpflegung inklusive, zwei Tarife
   const rs = {
-    ...defaultRegSettings({ slug: DEMO_SLUG }), enabled: true, closesAt: days[3] + ' 12:00', editUntil: days[3] + ' 12:00', maxDayGuests: 12,
-    infoText: 'Willkommen zur Demo-Con! Hier kannst du alles ausprobieren – Anmeldungen, Zimmer, Tische. Jede Nacht wird alles zurückgesetzt.',
-    privacyText: 'Datenschutz (Beispiel für die Demo)\n\nWir speichern deine Anmeldung nur für die {Con} ({Con-Datum}). Fragen an orga@demo-con.invalid.\n\nWie lange wir speichern\n'
+    ...defaultRegSettings({ slug: DEMO_SLUG }), enabled: true, closesAt: days[3] + ' 12:00', editUntil: days[3] + ' 12:00', maxDayGuests: 12, maxWaitlist: 6, refName: true, // Warteliste ist genau voll: Wer noch jemanden daraufsetzt, sieht die Warnung
+    infoText: 'Willkommen zur Demo-Con! Hier kannst du alles ausprobieren – Anmeldungen, Zimmer, Tische. Jede Nacht wird alles zurückgesetzt.\n\n**Hier treffen wir uns:**\n{Con-Ort}',
+    privacyText: 'Datenschutz (Beispiel für die Demo)\n\nWir speichern deine Anmeldung nur für die {Con} ({Con-Datum}). Fragen an orga@demo-con.invalid.\n\n• {Zahlungsdienste}\n\nWie lange wir speichern\n'
       + '• Sensible Angaben (Allergien, Ernährungsform, Bemerkung) löschen wir {Löschung sensible Daten}.\n• Private Nachrichten auf der Pinnwand löschen wir {Löschung Nachrichten}.\n'
-      + '• Die übrigen Anmeldedaten löschen wir {Löschung Anmeldedaten}.\n• Pinnwand-Daten löschen wir {Löschung Pinnwand}.\n\nDie Fristen setzt die App aus „Daten nach der Con“ ein.',
-    paymentText: 'Bitte überweise den Betrag an: Demo-Verein, IBAN DE00 0000 0000 0000 0000 00 (nur ein Beispiel – bitte nichts überweisen).',
+      + '• Die übrigen Anmeldedaten löschen wir {Löschung Anmeldedaten}.\n• Pinnwand-Daten löschen wir {Löschung Pinnwand}.\n• Dein Pinnwand-Konto {Löschung Konten}\n\nDie Fristen setzt die App aus „Daten nach der Con“ ein.',
+    paymentText: 'Bitte bezahle den Betrag bis eine Woche vor der Con (nur ein Beispiel – bitte nichts bezahlen, die Konten gibt es nicht).',
+    payHolder: 'Demo-Verein', payIban: 'DE66 0000 0000 0000 0000 42', payBic: '',
+    // Nur Adressen, die es nicht geben kann – ein PayPal.Me-Name würde zu einem echten Konto führen
+    payPaypal: true, paypalTo: 'kasse@demo-con.invalid', payWero: true, weroTo: 'kasse@demo-con.invalid', payOther: true, otherWays: [{ name: 'Bar vor Ort', info: 'Am Einlass, bitte möglichst passend.' }],
     meals: { offered: true, overnight: 'included' as const, dayGuests: 'optional' as const, veg: true, vegan: true },
     prices: { dayGuest: 1000, dayGuestMeals: 2200, night: 0, nightMeals: 0 },
     tariffs: [{ id: 'kind', label: 'Kind 6–13 Jahre', kind: 'percent' as const, amount: 50, per: 'unit' as const, hint: '' },
@@ -89,8 +153,8 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   const LAST = ['Albers', 'Brandt', 'Conrad', 'Dietz', 'Ebert', 'Fuchs', 'Graf', 'Hoffmann', 'Jansen', 'Keller', 'Lorenz', 'Möller', 'Nowak', 'Otto', 'Peters', 'Roth', 'Sauer', 'Thiele', 'Vogt', 'Winter'];
   const WOMEN = new Set(['Anna', 'Clara', 'Eva', 'Greta', 'Ida', 'Katrin', 'Mara', 'Olga', 'Rieke', 'Tanja', 'Vera', 'Yvonne', 'Bettina', 'Doris', 'Frieda', 'Heike', 'Jana', 'Lena']);
   const NICKS = ['Würfelkönig', 'Meeple', 'Kniffel', 'Joker', 'Strategin'];
-  type P = { id: string; first: string; last: string; board: string; key: string; nick: string; stay: 'night' | 'day'; days: string[]; type: string | null; lodging: string | null; boardId?: string; tariff: string | null };
-  type G = { id: string; ref: number; persons: P[]; status: string; paid: boolean; helper: boolean; email: string; amount: number; note: string };
+  type P = { id: string; first: string; last: string; board: string; key: string; nick: string; stay: 'night' | 'day'; days: string[]; type: string | null; lodging: string | null; boardId?: string; tariff: string | null; helper?: boolean; roomGroup?: number };
+  type G = { id: string; ref: number; persons: P[]; status: string; paid: boolean; helper: boolean; email: string; amount: number; waived: number; note: string };
   const taken = new Set<string>(); let fi = 0;
   const person = (stay: P['stay'], pDays: string[], typeIdx = -1): P => {
     const first = FIRST[fi++ % FIRST.length]; let last: string, key: string;
@@ -101,13 +165,14 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   };
   const regs: G[] = []; let ref = 0;
   const NOTES = ['Komme erst gegen 21 Uhr.', 'Bringe meinen Tisch-Organizer mit.', 'Kann beim Aufbau helfen.', ''];
+  const priceOf = (p: P) => {
+    const base = p.stay === 'night' ? p.days.length * TYPES[typeIds.indexOf(p.type!)].price : p.days.length * rs.prices.dayGuest;
+    return p.tariff === 'kind' ? Math.round(base / 2) : p.tariff === 'verein' ? Math.max(0, base - 500 * p.days.length) : base;
+  };
   const reg = (ps: P[], status: string) => {
-    const amount = ps.reduce((a, p) => {
-      const base = p.stay === 'night' ? p.days.length * TYPES[typeIds.indexOf(p.type!)].price : p.days.length * rs.prices.dayGuest;
-      return a + (p.tariff === 'kind' ? Math.round(base / 2) : p.tariff === 'verein' ? Math.max(0, base - 500 * p.days.length) : base);
-    }, 0);
+    const amount = ps.reduce((a, p) => a + priceOf(p), 0);
     const email = (ps[0].first + '.' + ps[0].last).toLowerCase().replace(/ö/g, 'oe').replace(/[^a-z.]/g, '') + '@demo.invalid';
-    const g: G = { id: id(), ref: ++ref, persons: ps, status, paid: false, helper: false, email, amount, note: chance(0.3) ? pick(NOTES) : '' };
+    const g: G = { id: id(), ref: ++ref, persons: ps, status, paid: false, helper: false, email, amount, waived: 0, note: chance(0.3) ? pick(NOTES) : '' };
     regs.push(g); return g;
   };
   const SIZES = [1, 2, 1, 3, 2, 1, 2, 1, 4, 1, 2, 1, 1, 2];
@@ -117,38 +182,61 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
     for (let k = 0; k < size; k++) ps.push(person('night', pNights, typeIdx));
     if (size >= 3) { ps[size - 1].tariff = 'kind'; }
     if (i % 4 === 1) ps[0].tariff = 'verein';
+    // Zimmeraufteilung zum Ausprobieren: ein Paar möchte getrennt wohnen, in der Vierergruppe wollen zwei zusammen
+    if (i === 4) { ps[0].roomGroup = 1; ps[1].roomGroup = 2; }
+    if (i === 8) { ps[0].roomGroup = 1; ps[1].roomGroup = 1; }
     reg(ps, 'x');
   });
   for (let i = 0; i < 7; i++) reg([person('day', i % 3 === 0 ? [days[1], days[2]] : [days[1 + (i % 2)]])], 'x');
   regs.forEach((g, i) => { g.status = i % 4 === 3 ? 'pending' : 'confirmed'; });
   const conf = regs.filter(g => g.status === 'confirmed');
   conf.forEach((g, i) => { g.paid = i % 5 !== 4; });
-  conf.filter(g => g.persons.length === 1).slice(0, 2).forEach(g => { g.helper = true; g.paid = false; g.amount = 0; });
+  // Helfer zahlen nichts; ihr regulärer Preis bleibt in waived für den Vergleich in der Finanzübersicht.
+  const helpers = conf.filter(g => g.persons.length === 1 && g.persons[0].stay === 'night').slice(0, 2);
+  helpers.forEach(g => { g.helper = true; g.persons[0].helper = true; g.waived = g.amount; g.amount = 0; g.paid = false; });
+  await seedExpenses(add,C,today,now,helpers.map(g => g.persons[0].first+' '+g.persons[0].last));
   reg([person('night', nights)], 'waitlist'); reg([person('night', nights, 1)], 'waitlist'); reg([person('day', [days[2]])], 'cancelled');
   // Zimmer: Zugesagte mit Übernachtung bekommen ein Zimmer ihrer Art (Gruppen zusammen), ein paar bleiben offen
   for (const g of conf) {
     const ps = g.persons.filter(p => p.stay === 'night');
     if (!ps.length || chance(0.15)) continue;
-    const room = lodg.find(l => l.type === ps[0].type && l.left >= ps.length);
-    if (room) { ps.forEach(p => { p.lodging = room.id; }); room.left -= ps.length; }
+    const taken: string[] = []; // wer getrennt wohnen möchte, bekommt je ein eigenes Zimmer
+    for (const part of ps.some(p => p.roomGroup === 2) ? ps.map(p => [p]) : [ps]) {
+      const room = lodg.find(l => l.type === part[0].type && l.left >= part.length && !taken.includes(l.id));
+      if (room) { part.forEach(p => { p.lodging = room.id; }); room.left -= part.length; taken.push(room.id); }
+    }
   }
   const boardPeople = conf.filter(g => g.paid || g.helper).flatMap(g => g.persons);
+  // „Anmeldung bearbeiten“ zum Ausprobieren: eine bezahlte Übernachtung, die nach Absprache eine Nacht kürzer wird (ohne rnd())
+  const shorter = conf.find(g => g.paid && !g.helper && g.persons.length === 1 && g.persons[0].stay === 'night' && g.persons[0].days.length > 1);
+  if (shorter) shorter.note = 'Ich muss leider schon einen Tag früher nach Hause. Könnt ihr die letzte Nacht streichen?';
   for (const p of boardPeople) {
     p.boardId = id();
     add('INSERT INTO people (id, con_id, name, name_key, nickname, created_ms, first_name, last_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', p.boardId, C, p.board, p.key, p.nick, now, p.first, p.last);
   }
+  // Die zweite Zahlung wird nach der Anzahlungsrechnung ergänzt. Die sechste bleibt zum Ausprobieren offen.
+  const paid = conf.filter(g => g.paid && !g.helper && g.amount > 0);
+  // Helfer je Person: eine Anmeldung zu zweit, nur die Begleitperson hilft und ist kostenlos dabei (hinter den Anmeldungen mit Rechnung)
+  const mixed = paid.slice(6).find(g => g.persons.length === 2);
+  if (mixed) { const p = mixed.persons[1]; p.helper = true; mixed.waived = priceOf(p); mixed.amount -= mixed.waived; }
   for (const g of regs) {
+    const partial = g === paid[1] || g === paid[5];
     const created = now - Math.floor((3 + rnd() * 25) * 864e5), statusMs = created + 864e5, paidMs = g.paid ? created + 3 * 864e5 : null;
-    add(`INSERT INTO registrations (id, con_id, ref_no, email, token_hash, status, note, orga_note, amount, amount_override, paid_ms, invite_ok, consent_ms, created_ms, updated_ms, status_ms, access_sent_ms, helper)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
-      g.id, C, g.ref, g.email, 'demo-' + g.id, g.status, g.note, g.helper ? 'Hilft beim Auf- und Abbau.' : '', g.amount, g.helper ? 0 : null, paidMs,
+    add(`INSERT INTO registrations (id, con_id, ref_no, email, token_hash, status, note, orga_note, amount, waived, paid_ms, paid_amount, invite_ok, consent_ms, created_ms, updated_ms, status_ms, access_sent_ms, helper)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+      g.id, C, g.ref, g.email, 'demo-' + g.id, g.status, g.note, g.helper ? 'Hilft beim Auf- und Abbau.' : g === mixed ? mixed.persons[1].first + ' hilft beim Abbau und zahlt nichts, ' + mixed.persons[0].first + ' zahlt normal.' : g === shorter ? 'Abgesprochen, passt. Zum Ausprobieren: „Bearbeiten“, letzte Nacht abwählen, „Speichern und Hinweis schreiben“.' : '', g.amount, g.waived, paidMs, partial ? Math.floor(g.amount / 2) : null,
       created, created, created, g.status === 'pending' ? created : statusMs, g.paid || g.helper ? statusMs : null, g.helper ? 1 : 0);
-    g.persons.forEach((p, i) => add(`INSERT INTO registrants (id, registration_id, con_id, sort, first_name, last_name, nickname, stay, days, lodging_type_id, lodging_id, meals, diet, allergies, roommate_wish, person_id, minor, guardian, gender, smoker, tariff_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
-      p.id, g.id, C, i, p.first, p.last, p.nick, p.stay, JSON.stringify(p.days), p.type, p.lodging, chance(0.15) ? 'veg' : chance(0.06) ? 'vegan' : 'normal',
-      chance(0.08) ? 'Erdnüsse' : '', p.boardId ?? null, p.tariff === 'kind' ? 1 : 0, p.tariff === 'kind' ? g.persons[0].first + ' ' + g.persons[0].last : '',
-      p.stay === 'night' ? (WOMEN.has(p.first) ? 'w' : 'm') : '', p.stay === 'night' ? (chance(0.15) ? 'ja' : 'nein') : '', p.tariff ?? ''));
+    g.persons.forEach((p, i) => add(`INSERT INTO registrants (id, registration_id, con_id, sort, first_name, last_name, nickname, email, stay, days, lodging_type_id, lodging_id, meals, diet, allergies, roommate_wish, person_id, minor, guardian, gender, smoker, tariff_id, helper, room_group)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      // jede zweite Begleitperson hat eine eigene Adresse: Ihr Zugang ginge direkt dorthin
+      p.id, g.id, C, i, p.first, p.last, p.nick, i && g.ref % 2 && p.tariff !== 'kind' ? (p.first + '.' + p.last).toLowerCase().replace(/ö/g, 'oe').replace(/[^a-z.]/g, '') + '@demo.invalid' : null, p.stay, JSON.stringify(p.days), p.type, p.lodging, chance(0.15) ? 'veg' : chance(0.06) ? 'vegan' : 'normal',
+      chance(0.08) ? (g.ref % 2 ? 'Erdnüsse, Laktose' : 'Erdnüsse') : '', p.boardId ?? null, p.tariff === 'kind' ? 1 : 0, p.tariff === 'kind' ? g.persons[0].first + ' ' + g.persons[0].last : '',
+      p.stay === 'night' ? (WOMEN.has(p.first) ? 'w' : 'm') : '', p.stay === 'night' ? (chance(0.15) ? 'ja' : 'nein') : '', p.tariff ?? '', p.helper ? 1 : 0, p.roomGroup ?? 0));
   }
+  // Zugangs-Mails: alle verschickt, bis auf eine, deren Adresse der Mailanbieter abgelehnt hat (zum Ausprobieren von „Mail prüfen“)
+  add('INSERT INTO access_mails (registrant_id, registration_id, sent_ms) SELECT r.id, g.id, g.access_sent_ms FROM registrants r JOIN registrations g ON g.id = r.registration_id WHERE g.con_id = ? AND g.access_sent_ms > 2', C);
+  add(`UPDATE access_mails SET sent_ms = NULL, tries = 4 WHERE registrant_id = (SELECT r.id FROM registrants r JOIN registrations g ON g.id = r.registration_id
+         WHERE g.con_id = ? AND g.status = 'confirmed' AND g.access_sent_ms > 2 AND r.sort = 1 AND r.email IS NOT NULL AND r.helper = 0 ORDER BY g.ref_no LIMIT 1)`, C);
 
   // Räume, Tische, Partien (jede Partie an einem freien Tisch)
   const ROOMS = ['Saal', 'Kaminzimmer', 'Wintergarten'], SPOTS = ['1', '2', '3', '4', '5', '6', 'Großer Tisch', '7', '8', '9', '10'];
@@ -156,28 +244,34 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   const mailTo = conf.find(g => !g.paid && !g.helper && g.amount > 0) || conf[0];
   if (mailTo) {
     const dd = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
-    const eur = (c: number) => (c / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+    const eur = (c: number) => (c / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + symbol();
     const names = mailTo.persons.map(p => p.first + ' ' + p.last).join(', ');
     add('INSERT INTO demo_outbox (to_addr, subject, body, created_ms) VALUES (?, ?, ?, ?)', mailTo.email, 'Zusage: Deine Anmeldung zur Demo-Con (Nr. ' + mailTo.ref + ')',
       'Hallo ' + mailTo.persons[0].first + ',\n\nschön, dass du dabei bist! Deine Anmeldung zur Demo-Con ist bestätigt.\n\n'
       + 'Angemeldet: ' + names + '\nZeitraum: ' + dd(days[0]) + ' bis ' + dd(days[3]) + '\nBetrag: ' + eur(mailTo.amount) + '\n\n'
-      + 'Bitte überweise den Betrag an: Demo-Verein, IBAN DE00 0000 0000 0000 0000 00 (nur ein Beispiel – bitte nichts überweisen).\n'
+      + 'Bitte überweise den Betrag an: Demo-Verein, IBAN DE66 0000 0000 0000 0000 42 (nur ein Beispiel – bitte nichts überweisen).\n'
       + 'Verwendungszweck: Demo-Con Nr. ' + mailTo.ref + '\n\n'
       + 'Ändern oder stornieren kannst du deine Anmeldung über den Link aus deiner ersten Mail. Die Pinnwand mit allen Spieltischen findest du unter /c/' + DEMO_SLUG + '.\n\n'
       + 'Bis bald!\nDie Orga der Demo-Con\n\n'
       + '(Das ist eine Beispiel-Mail der Demo. Verschickt wird hier nichts – alle Mails landen in diesem Postausgang.)',
       now - 2 * 864e5);
   }
-  const roomIds = ROOMS.map(() => id());
+  const roomIds = ROOMS.map((_, i) => fest('a', i));
   ROOMS.forEach((r, i) => add('INSERT INTO rooms (id, con_id, name, name_key, hint, sort) VALUES (?, ?, ?, ?, ?, ?)', roomIds[i], C, r, nameKey(r), i === 2 ? 'ruhig' : '', i));
-  // Saal als Grundriss, Kaminzimmer als Foto mit sechs Tischen, Wintergarten ohne Plan.
+  // Saal als Raumskizze (im Editor bearbeitbar), Kaminzimmer als Foto mit sechs Tischen, Wintergarten ohne Plan.
   const SPOT_ROOM: Record<string, string> = { '1': 'Saal', '2': 'Saal', 'Großer Tisch': 'Saal', '3': 'Kaminzimmer', '4': 'Kaminzimmer', '7': 'Kaminzimmer', '8': 'Kaminzimmer', '9': 'Kaminzimmer', '10': 'Kaminzimmer', '5': 'Wintergarten', '6': 'Wintergarten' };
-  const XY: Record<string, [number, number]> = { '1': [0.27, 0.36], '2': [0.27, 0.70], 'Großer Tisch': [0.63, 0.55],
+  // Saal: Mitte der Tische aus der Skizze (wie tableSpot in public/raumskizze.js: Rand 0,6 m um den Raum)
+  const SK_W = DEMO_SKETCH.room.w + 1.2, SK_H = DEMO_SKETCH.room.h + 1.2;
+  const fromSketch = (n: string): [number, number] => { const t = DEMO_SKETCH.items.find(i => i.t === 'table' && i.label === n)!;
+    return [Math.round((t.x + 0.6) / SK_W * 10000) / 10000, Math.round((t.y + 0.6) / SK_H * 10000) / 10000]; };
+  const XY: Record<string, [number, number]> = { '1': fromSketch('1'), '2': fromSketch('2'), 'Großer Tisch': fromSketch('Großer Tisch'),
     '3': [0.42, 0.59], '4': [0.16, 0.44], '7': [0.55, 0.41], '8': [0.34, 0.38], '9': [0.45, 0.355], '10': [0.615, 0.37] };
-  SPOTS.forEach((s, i) => add('INSERT INTO table_spots (id, con_id, name, name_key, hint, sort, room, x, y) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id(), C, s, nameKey(s),
+  const spotIds = new Map(SPOTS.map((s, i) => [s, fest('b', i)]));
+  SPOTS.forEach((s, i) => add('INSERT INTO table_spots (id, con_id, name, name_key, hint, sort, room, x, y) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', spotIds.get(s), C, s, nameKey(s),
     s === 'Großer Tisch' ? 'bis 8 Personen' : '', i, SPOT_ROOM[s], XY[s]?.[0] ?? null, XY[s]?.[1] ?? null));
-  add('INSERT INTO room_plans (con_id, room_id, image, type, w, h, rev) VALUES (?, ?, ?, ?, ?, ?, ?)', C, roomIds[0],
-    Uint8Array.from(atob(DEMO_PLAN.b64), c => c.charCodeAt(0)), DEMO_PLAN.type, DEMO_PLAN.w, DEMO_PLAN.h, now);
+  const saalSketch = { ...DEMO_SKETCH, items: DEMO_SKETCH.items.map(i => i.t === 'table' ? { ...i, spot: spotIds.get(i.label!) ?? '' } : i) };
+  add('INSERT INTO room_plans (con_id, room_id, image, type, w, h, rev, sketch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', C, roomIds[0],
+    Uint8Array.from(atob(DEMO_PLAN.b64), c => c.charCodeAt(0)), DEMO_PLAN.type, DEMO_PLAN.w, DEMO_PLAN.h, now, JSON.stringify(saalSketch));
   add('INSERT INTO room_plans (con_id, room_id, image, type, w, h, rev) VALUES (?, ?, ?, ?, ?, ?, ?)', C, roomIds[1],
     Uint8Array.from(atob(DEMO_PLAN_2.b64), c => c.charCodeAt(0)), DEMO_PLAN_2.type, DEMO_PLAN_2.w, DEMO_PLAN_2.h, now);
   const GAMES: [string, number, number][] = [['Azul', 4, 45], ['Die Burgen von Burgund', 4, 90], ['Flügelschlag', 5, 75], ['Brass: Birmingham', 4, 150], ['Codenames', 8, 30],
@@ -186,7 +280,7 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
     ['10:00', '10:00', '13:30', '16:00', '16:30', '20:00', '20:00', '20:30', '21:00'], ['10:00', '10:00', '10:30']];
   const LEVEL: Record<string, string> = { 'Azul': 'leicht', 'Codenames': 'leicht', 'Cascadia': 'leicht', 'Just One': 'leicht', 'Carcassonne': 'leicht', 'Die Burgen von Burgund': 'mittel',
     'Flügelschlag': 'mittel', 'Heat': 'mittel', 'Dune: Imperium': 'mittel', 'Brass: Birmingham': 'schwer', 'Terraforming Mars': 'schwer', 'Arche Nova': 'schwer', 'Spirit Island': 'schwer' };
-  const tbl: { tid: string; day: string; start: number; game: string; max: number; host: typeof boardPeople[number]; players: typeof boardPeople; room: string; spot: string }[] = [];
+  const tbl: { tid: string; day: string; start: number; game: string; max: number; host: typeof boardPeople[number]; players: typeof boardPeople; room: string; spot: string; dur: number; search: boolean }[] = [];
   const busyUntil = new Map<string, number>();
   let gi = 0;
   days.forEach((day, di) => SLOTS[di].forEach(clock => {
@@ -198,17 +292,36 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
     const fill = Math.min(others.length, max - 1, Math.max(1, Math.round((max - 1) * (0.4 + rnd() * 0.7))));
     const players = others.slice(0, fill), wait = fill === max - 1 && chance(0.6) ? others.slice(fill, fill + 1 + Math.floor(rnd() * 2)) : [];
     const tid = id(), room = spot ? SPOT_ROOM[spot] : max >= 8 ? 'Saal' : pick(ROOMS);
-    const explains = chance(0.45);
-    add(`INSERT INTO game_tables (id, con_id, day, clock, start_ms, duration_min, game, room, spot, extra, max_players, host_id, co_lead, description, status, created_ms, level, explains)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '', ?, 'open', ?, ?, ?)`, tid, C, day, clock, start, dur, game, room, spot, max, host.boardId,
-      explains ? 'Erklärung inklusive, Neulinge willkommen.' : '', now, LEVEL[game] ?? '', explains ? 1 : 0);
-    tbl.push({ tid, day, start, game, max, host, players, room, spot });
+    const demoAzul = day === days[1] && game === 'Azul';
+    const explains = chance(0.45) && !demoAzul;
+    // jede zweite Partie ohne Erklärung sucht jemanden; bei jeder zweiten davon hat sich schon jemand gefunden (spielt nicht mit)
+    const needs = demoAzul || (!explains && gi % 2 === 0), explainer = !demoAzul && needs && gi % 4 === 0 ? others[others.length - 1] : undefined;
+    add(`INSERT INTO game_tables (id, con_id, day, clock, start_ms, duration_min, game, room, spot, extra, max_players, host_id, co_lead, description, status, created_ms, level, explains, explain_need, explainer_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '', ?, 'open', ?, ?, ?, ?, ?)`, tid, C, day, clock, start, dur, game, room, spot, max, host.boardId,
+      explains ? 'Erklärung inklusive, Neulinge willkommen.' : '', now, LEVEL[game] ?? '', explains ? 1 : 0, needs ? 1 : 0, explainer?.boardId ?? null);
+    tbl.push({ tid, day, start, game, max, host, players, room, spot, dur, search: needs && !explainer });
     add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'player', '', 'self', ?)", id(), tid, host.boardId, now);
     players.forEach((p, i) => add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'player', '', 'self', ?)", id(), tid, p.boardId, now + 1 + i));
     wait.forEach((p, i) => add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'wait', '', 'self', ?)", id(), tid, p.boardId, now + 100 + i));
     add("INSERT INTO activity (con_id, table_id, action, person, actor, details, game, at_ms) VALUES (?, ?, 'eroeffnet', ?, ?, ?, ?, ?)",
       C, tid, host.board, host.board, [day + ' ' + clock, room, spot && 'Tisch ' + spot, max + ' Plätze · spielt mit'].filter(Boolean).join(' · '), game, now);
+    if (explainer) add("INSERT INTO activity (con_id, table_id, action, person, actor, details, game, at_ms) VALUES (?, ?, 'erklaert', ?, ?, '', ?, ?)", C, tid, explainer.board, explainer.board, game, now);
   }));
+  // Werwölfe von Düsterwald (Schnellauswahl): morgen Abend, der Ersteller leitet und spielt nicht mit. Nur wer da noch frei ist. Ohne rnd().
+  {
+    const day = days[2], start = zonedMs(day, '22:30', TZ), end = start + 60 * 60e3, tid = id(), w = BUILTINS.werwolf;
+    const freeThen = boardPeople.filter(p => (p.stay === 'night' && p.days.includes(day)) && !tbl.some(t => t.start < end && t.start + t.dur * 60e3 > start && (t.host === p || t.players.includes(p))));
+    const lead = freeThen[0], villagers = freeThen.slice(1, 11);
+    if (lead) {
+      add(`INSERT INTO game_tables (id, con_id, day, clock, start_ms, duration_min, game, room, spot, extra, max_players, host_id, co_lead, description, status, created_ms, level, explains)
+           VALUES (?, ?, ?, '22:30', ?, 60, ?, 'Saal', '', '', ?, ?, '', ?, 'open', ?, 'leicht', 1)`, tid, C, day, start, w.title, w.maxPlayers, lead.boardId, w.description, now);
+      villagers.forEach((p, i) => add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'player', ?, 'self', ?)", id(), tid, p.boardId, i === 1 ? 'Bin zum ersten Mal dabei' : '', now + 1 + i));
+      add("INSERT INTO activity (con_id, table_id, action, person, actor, details, game, at_ms) VALUES (?, ?, 'eroeffnet', ?, ?, ?, ?, ?)", C, tid, lead.board, lead.board, day + ' 22:30 · Saal · ' + w.maxPlayers + ' Plätze', w.title, now);
+      ([[lead, 'Wir spielen zwei bis drei kurze Runden. Wer neu ist: einfach dazusetzen!'], [villagers[0], 'Bin dabei! Spielen wir mit Seherin und Hexe?'],
+        [lead, 'Ja, beide sind drin. Ab zwölf Leuten kommt noch Amor dazu.']] as [typeof lead | undefined, string][])
+        .forEach(([p, text], j) => { if (p) add('INSERT INTO table_messages (id, table_id, person_id, text, created_ms) VALUES (?, ?, ?, ?, ?)', id(), tid, p.boardId, text, now - (75 - j * 12) * 60e3); });
+    }
+  }
   // Spielpartner: „Ich suche eine Runde“ – heute Abend, morgen und übermorgen; eine Person mit zwei Zeiten, zwei mit eigener Spielart
   const seekers: [number, number, string, string, string, string, string, number, number][] = [
     [3, 2, '10:00', '17:00', '["Koop","Familie"]', '', 'leicht', 1, 1], [3, 3, '10:00', '13:00', '["Familie"]', 'gern etwas Kurzes vor der Abreise', '', 1, 0],
@@ -227,13 +340,98 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
     add('INSERT INTO runde_einladung (table_id, person_id, con_id, at_ms) VALUES (?, ?, ?, ?)', inv.tid, seeker0.boardId, C, now - 3600e3);
     add('INSERT INTO direct_messages (id, con_id, from_id, to_id, topic, text, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?)', id(), C, inv.host.boardId, seeker0.boardId, 'Einladung: ' + inv.game,
       'Hast du Lust auf ' + inv.game + '? Morgen ' + new Date(inv.start).toLocaleTimeString('de-DE', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }) + ' · ' + [inv.room, inv.spot && 'Tisch ' + inv.spot].filter(Boolean).join(' · ')
-        + ' – noch ' + (inv.max - inv.players.length - 1) + ' frei. Auf der Pinnwand beim Tisch „Mitspielen“ tippen.', now - 3600e3);
+        + ' – noch ' + (n => (n === 1 ? '1 Platz' : n + ' Plätze'))(inv.max - inv.players.length - 1) + ' frei. Auf der Pinnwand beim Tisch „Mitspielen“ tippen.', now - 3600e3);
   }
   // Tisch-Chats an den ersten Tischen von heute
   const CHAT = [['Ich bringe die Erweiterung mit, okay?', 'Klar, gern!'], ['Wir fangen pünktlich an – bitte 5 Minuten vorher da sein.', 'Bin schon im Raum.'],
     ['Kann jemand die Regeln erklären? Ich spiele es zum ersten Mal.', 'Mache ich, keine Sorge.']];
   tbl.filter(t => t.day === days[1] && t.players.length).slice(0, 3).forEach((t, k) => CHAT[k].forEach((text, j) =>
     add('INSERT INTO table_messages (id, table_id, person_id, text, created_ms) VALUES (?, ?, ?, ?, ?)', id(), t.tid, (j ? t.host : t.players[0]).boardId, text, now - (90 - k * 20 - j * 5) * 60e3)));
+  // Eine offene Meldung zum Ansehen (Verwaltung › Pinnwand › Meldungen)
+  const rep = tbl.filter(t => t.day === days[1] && t.players.length)[0];
+  if (rep) add(`INSERT INTO reports (id, con_id, kind, target_id, excerpt, place, author_id, author_name, reason, text, reporter_name, reporter_email, created_ms) VALUES (?, ?, 'table', ?, ?, ?, ?, ?, 'spam', ?, ?, ?, ?)`,
+    id(), C, rep.tid, rep.game, rep.day.slice(8) + '.' + rep.day.slice(5, 7) + '.', rep.host.boardId, rep.host.board, 'Nur ein Beispiel: So sieht eine Meldung aus.', 'Demo', 'demo-meldung@example.invalid', now - 40 * 60e3);
+  // Angekommen (Check-in): Übernachtende mit Anreise gestern bis auf zwei Nachzügler, später Anreisende und Tagesgäste von heute,
+  // sobald ihre Zeit vorbei ist. Nur Zugesagte, ohne rnd().
+  let late = 0;
+  conf.forEach(g => g.persons.forEach((p, i) => {
+    const first = p.days[0];
+    if (!first || first > days[1]) return;
+    if (p.stay === 'night' && first === days[0] && late < 2 && (g.ref + i) % 7 === 3) { late++; return; }
+    const at = zonedMs(first, p.stay === 'night' ? '15:00' : '10:00', TZ) + ((g.ref * 37 + i * 11) % 240) * 60e3;
+    if (at <= now) add('UPDATE registrants SET checked_in_ms = ? WHERE id = ?', at, p.id);
+  }));
+  // Der Demo-Admin spielt mit: eigene Partien, Mitspielen, Warteliste, eine Suche, Favoriten, Spielnachrichten an.
+  // Ohne rnd(), damit sich die übrigen Demo-Daten nicht verschieben.
+  {
+    const me = id(), seatAt = (tid: string, kind: 'player' | 'wait', k: number) =>
+      add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, ?, '', 'self', ?)", id(), tid, me, kind, now + 500 + k);
+    add('INSERT INTO people (id, con_id, name, name_key, nickname, created_ms, first_name, last_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      me, C, DEMO_PLAYER.name, nameKey(DEMO_PLAYER.name), '', now - 86400e3, DEMO_PLAYER.first, DEMO_PLAYER.last);
+    const spotFor = (start: number, dur: number) => { const s = SPOTS.find(x => x !== 'Großer Tisch' && (busyUntil.get(x) ?? 0) <= start) ?? ''; if (s) busyUntil.set(s, start + dur * 60e3); return s; };
+    // eigene Partien: gestern (vorbei), heute Abend und morgen Nachmittag (mit Regelerklärung)
+    const OWN: [string, string, string, number, number, string, boolean][] = [[days[0], '21:00', 'Azul', 4, 45, 'leicht', false],
+      [days[1], '21:30', 'Heat', 6, 60, 'mittel', false], [days[2], '14:30', 'Die Burgen von Burgund', 4, 90, 'mittel', true]];
+    OWN.forEach(([day, clock, game, max, dur, level, explains], k) => {
+      const tid = id(), start = zonedMs(day, clock, TZ), spot = spotFor(start, dur), room = spot ? SPOT_ROOM[spot] : 'Wintergarten';
+      const others = boardPeople.filter(p => p.stay === 'night').slice(k * 3, k * 3 + (k === 2 ? 1 : 2));
+      add(`INSERT INTO game_tables (id, con_id, day, clock, start_ms, duration_min, game, room, spot, extra, max_players, host_id, co_lead, description, status, created_ms, level, explains, explain_need)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '', ?, 'open', ?, ?, ?, ?)`, tid, C, day, clock, start, dur, game, room, spot, max, me,
+        explains ? 'Ich erkläre die Regeln, Neulinge willkommen.' : '', now - (3 - k) * 3600e3, level, explains ? 1 : 0, game === 'Heat' ? 1 : 0);
+      seatAt(tid, 'player', k * 10);
+      others.forEach((p, j) => add("INSERT INTO seats (id, table_id, person_id, kind, comment, via, created_ms) VALUES (?, ?, ?, 'player', '', 'self', ?)", id(), tid, p.boardId, now + 510 + k * 10 + j));
+      add("INSERT INTO activity (con_id, table_id, action, person, actor, details, game, at_ms) VALUES (?, ?, 'eroeffnet', ?, ?, ?, ?, ?)",
+        C, tid, DEMO_PLAYER.name, DEMO_PLAYER.name, [day + ' ' + clock, room, spot && 'Tisch ' + spot, max + ' Plätze · spielt mit'].filter(Boolean).join(' · '), game, now - (3 - k) * 3600e3);
+      if (k === 1 && others[0]) add('INSERT INTO table_messages (id, table_id, person_id, text, created_ms) VALUES (?, ?, ?, ?, ?)', id(), tid, others[0].boardId, 'Bin dabei! Bringst du die Erweiterung mit?', now - 40 * 60e3);
+      if (k === 2 && others[0]) [[others[0].boardId, 'Ich kenne das Spiel noch gar nicht. Ist das ein Problem?'], [me, 'Überhaupt nicht, ich erkläre alles in Ruhe.']]
+        .forEach(([p, text], j) => add('INSERT INTO table_messages (id, table_id, person_id, text, created_ms) VALUES (?, ?, ?, ?, ?)', id(), tid, p, text, now - (55 - j * 9) * 60e3));
+    });
+    // Bei anderen mitspielen, aber vor der Regelerklärung bei Azul fertig sein.
+    const azul = tbl.find(t => t.day === days[1] && t.game === 'Azul');
+    const free = (t: typeof tbl[number]) => t.players.length + 1 < t.max;
+    const join = [tbl.find(t => t.day === days[1] && t.start >= zonedMs(days[1], '17:00', TZ) && azul && t.start + t.dur * 60e3 <= azul.start && free(t)),
+      tbl.find(t => t.day === days[2] && t.start < zonedMs(days[2], '12:00', TZ) && free(t))];
+    join.forEach((t, k) => { if (t) { seatAt(t.tid, 'player', 40 + k); t.players.push({ boardId: me } as typeof boardPeople[number]); } });
+    const full = tbl.find(t => t.day === days[2] && !free(t) && !join.includes(t));
+    if (full) seatAt(full.tid, 'wait', 50);
+    // Regeln erklären, ohne mitzuspielen: an einem Tisch, der noch jemanden sucht und in keine eigene Partie fällt – steht auch in „Mein Plan“
+    const mine = [...OWN.map(([d, c, , , dur]) => [zonedMs(d, c, TZ), zonedMs(d, c, TZ) + dur * 60e3]), ...join.filter(t => !!t).map(t => [t!.start, t!.start + t!.dur * 60e3])];
+    const teach = tbl.find(t => t.day === days[2] && t.search && t !== full && !join.includes(t) && !mine.some(([a, b]) => a < t.start + t.dur * 60e3 && b > t.start));
+    for (const t of [azul, teach]) {
+      if (!t) continue;
+      add('UPDATE game_tables SET explainer_id = ? WHERE id = ?', me, t.tid);
+      add("INSERT INTO activity (con_id, table_id, action, person, actor, details, game, at_ms) VALUES (?, ?, 'erklaert', ?, ?, '', ?, ?)", C, t.tid, DEMO_PLAYER.name, DEMO_PLAYER.name, t.game, now - 1200e3);
+      t.search = false;
+    }
+    // Tisch-Chats an kommenden Partien (heute ab 19 Uhr, morgen, übermorgen): zuerst dort, wo der Demo-Admin mitspielt oder erklärt. Je Tisch ein Gespräch; H = Gastgeber, M = Mitspieler
+    const TALK: Record<string, [('H' | 'M'), string][]> = {
+      dabei: [['H', 'Ich baue eine Viertelstunde vorher auf, dann können wir pünktlich loslegen.'], ['M', 'Super, ich bringe Snacks mit!']],
+      erklaert: [['H', 'Gute Nachricht: Jemand erklärt uns die Regeln!'], ['M', 'Klasse, dann traue ich mich auch.']],
+      sucht: [['H', 'Kennt jemand die Regeln gut genug zum Erklären? Ich habe bisher nur ein Video gesehen.'], ['M', 'Leider nein, ich spiele es auch zum ersten Mal.'], ['H', 'Dann lasse ich „Regelerklärer benötigt“ an, vielleicht meldet sich noch jemand.']],
+      voll: [['H', 'Wir sind komplett! Sagt bitte kurz Bescheid, falls ihr doch nicht könnt.'], ['M', 'Mache ich. Bin aber fest dabei.']] };
+    const later = tbl.filter(t => t.start >= zonedMs(days[1], '19:00', TZ) && t.players.some(p => p.boardId !== me)), talked = new Set<string>();
+    const talk = (t: typeof tbl[number] | undefined, kind: string, ago: number) => {
+      if (!t || talked.has(t.tid)) return; talked.add(t.tid);
+      const guest = t.players.find(p => p.boardId !== me); if (!guest) return;
+      TALK[kind].forEach(([who, text], j) => add('INSERT INTO table_messages (id, table_id, person_id, text, created_ms) VALUES (?, ?, ?, ?, ?)', id(), t.tid, (who === 'H' ? t.host : guest).boardId, text, now - (ago - j * 7) * 60e3));
+    };
+    talk(azul, 'erklaert', 30); talk(teach, 'erklaert', 18); join.forEach((t, k) => talk(t, 'dabei', 150 + k * 25));
+    later.filter(t => t.search).slice(0, 3).forEach((t, k) => talk(t, 'sucht', 200 + k * 35));
+    later.filter(t => !free(t)).slice(0, 2).forEach((t, k) => talk(t, 'voll', 320 + k * 40));
+    // Suche „Runde gesucht“: morgen 13–18 Uhr, Worker Placement, mittel, mit Regelerklärung (passend u. a. die eigene Burgund-Partie ausgenommen)
+    add('INSERT INTO runde_gesucht (id, con_id, person_id, from_ms, until_ms, dur_min, kinds, kind_text, level, explain, extra, created_ms) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1, 0, ?)',
+      id(), C, me, zonedMs(days[2], '13:00', TZ), zonedMs(days[2], '18:00', TZ), '["Strategie"]', 'Worker Placement', 'mittel', now - 3600e3);
+    // Spielnachrichten an (Favorit neu/Platz frei, Erinnerung 30 Min.) und drei Favoriten
+    add('INSERT INTO notify_prefs (person_id, con_id, fav_new, fav_free, remind_min, updated_ms) VALUES (?, ?, 1, 1, 30, ?)', me, C, now);
+    ['Spirit Island', 'Arche Nova', 'Flügelschlag'].forEach(g => add('INSERT OR IGNORE INTO game_interest (con_id, title_key, person_id, created_ms) VALUES (?, ?, ?, ?)', C, gameKey(g), me, now));
+    // eine Einladung zu einer passenden Partie in der Suchzeit, mit Direktnachricht
+    const inv2 = tbl.find(t => t.day === days[2] && t.start >= zonedMs(days[2], '13:00', TZ) && t.start < zonedMs(days[2], '18:00', TZ) && free(t) && !t.players.some(p => p.boardId === me));
+    if (inv2) {
+      add('INSERT INTO runde_einladung (table_id, person_id, con_id, at_ms) VALUES (?, ?, ?, ?)', inv2.tid, me, C, now - 1800e3);
+      add('INSERT INTO direct_messages (id, con_id, from_id, to_id, topic, text, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?)', id(), C, inv2.host.boardId, me, 'Einladung: ' + inv2.game,
+        'Hast du Lust auf ' + inv2.game + '? Morgen ' + new Date(inv2.start).toLocaleTimeString('de-DE', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }) + ' Uhr – es ist noch Platz. Auf der Pinnwand beim Tisch „Mitspielen“ tippen.', now - 1800e3);
+    }
+  }
   // Ein Dauerspiel über die ganze Con
   const bingo = id(), bingoHost = boardPeople[0];
   add(`INSERT INTO game_tables (id, con_id, day, clock, start_ms, duration_min, game, room, spot, extra, max_players, host_id, co_lead, description, status, created_ms, multi_day)
@@ -249,14 +447,19 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
     add('INSERT INTO brought_games (id, con_id, person_id, title, title_key, lendable, note, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id(), C, p.boardId, title, k, chance(0.5) ? 1 : 0, chance(0.3) ? 'mit Erweiterung' : '', now);
     boardPeople.filter(x => x !== p && chance(0.15)).forEach(fan => add('INSERT OR IGNORE INTO game_interest (con_id, title_key, person_id, created_ms) VALUES (?, ?, ?, ?)', C, k, fan.boardId, now));
   });
+  // Manche Spiele kommen mehrfach mit („2× mitgebracht“ in der Verwaltung und auf der Pinnwand)
+  ([['Splendor', 1, true, ''], ['Splendor', 3, false, 'Duell-Ausgabe auch dabei'], ['Die Crew', 5, true, '']] as [string, number, boolean, string][]).forEach(([title, step, lend, note]) => {
+    const p = bringers[(BRING.indexOf(title) + step) % bringers.length];
+    add('INSERT INTO brought_games (id, con_id, person_id, title, title_key, lendable, note, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id(), C, p.boardId, title, gameKey(title), lend ? 1 : 0, note, now);
+  });
   const WISHES: [string, number][] = [['Brass: Lancashire', 6], ['Gloomhaven: Die Pranken des Löwen', 4], ['Twilight Imperium', 3], ['Ticket to Ride Legacy', 2], ['Flamecraft', 1]];
   WISHES.forEach(([title, votes], i) => {
     const k = gameKey(title), fans = boardPeople.slice(i * 2, i * 2 + votes + 1);
     add('INSERT INTO game_wishes (con_id, title_key, title, person_id, created_ms) VALUES (?, ?, ?, ?, ?)', C, k, title, fans[0].boardId, now - i * 3600e3);
     fans.forEach(f => add('INSERT OR IGNORE INTO game_interest (con_id, title_key, person_id, created_ms) VALUES (?, ?, ?, ?)', C, k, f.boardId, now));
   });
-  const MARKET: [string, string, string, string][] = [['Village (mit Erweiterung)', '20 €', 'gut', 'available'], ['Istanbul', '15 €', 'wie neu', 'reserved'], ['Kingdomino', '8 €', 'bespielt', 'sold'],
-    ['Pandemic Legacy Season 1', 'VB', 'gespielt, komplett', 'available'], ['Sleeves, 300 Stück', '5 €', 'neu', 'available'], ['Russian Railroads', 'Tausch', 'gut', 'available']];
+  const MARKET: [string, string, string, string][] = [['Village (mit Erweiterung)', '20 ' + symbol(), 'gut', 'available'], ['Istanbul', '15 ' + symbol(), 'wie neu', 'reserved'], ['Kingdomino', '8 ' + symbol(), 'bespielt', 'sold'],
+    ['Pandemic Legacy Season 1', 'VB', 'gespielt, komplett', 'available'], ['Sleeves, 300 Stück', '5 ' + symbol(), 'neu', 'available'], ['Russian Railroads', 'Tausch', 'gut', 'available']];
   MARKET.forEach(([title, price, cond, status], i) => {
     const mid = id(), seller = boardPeople[(i * 3) % boardPeople.length], buyer = boardPeople[(i * 3 + 1) % boardPeople.length];
     add(`INSERT INTO market_items (id, con_id, seller_id, title, price, condition, note, status, buyer_id, created_ms, updated_ms) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
@@ -297,7 +500,7 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   prog(days[1], '20:00', '22:00', 'Kneipenquiz', 'Wintergarten', 'Teams bis 6 Personen – Anmeldung am Orga-Tisch');
   prog(days[2], '10:00', '13:00', 'Azul-Turnier', 'Saal', '');
   prog(days[2], '23:00', '01:00', 'Werwolf-Nacht', 'Keller', '');
-  // Kennzahlen zweier früherer (schon gelöschter) Cons – zeigen Startseite › Einstellungen › Kennzahlen und den Vergleich
+  // Kennzahlen zweier früherer Cons (Daten schon gelöscht) – zeigen Startseite › Einstellungen › Kennzahlen und den Vergleich
   const pastCon = (key: string, name: string, back: number, f: number) => {
     const past = datePlus(today, -back), pd = [0, 1, 2, 3].map(n => datePlus(past, n)), n = (x: number) => Math.round(x * f);
     const heat: Record<string, number> = {};
@@ -326,5 +529,73 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   // passend zur Größe der Demo-Con: langsam gewachsen
   pastCon('demo-vorjahr', 'Demo-Con (Vorjahr)', 365, 0.36);
   pastCon('demo-vor-zwei-jahren', 'Demo-Con (vor zwei Jahren)', 730, 0.3);
+  // Einnahmen und Ausgaben früherer Cons: füllen „Gewinn & Verlust“ (Kalender- und Geschäftsjahr) und „Daten fürs Finanzamt“.
+  // Das Vorjahr endet mit einem kleinen Gewinn und einer Rückzahlung, das Jahr davor mit einem Verlust.
+  const pastMoney = (key: string, name: string, back: number, paid: number[], refund: number, costs: [Expense['category'], string, number, number, number?][]) => {
+    const first = datePlus(today, -back), noon = (d: string) => zonedMs(d, '12:00', TZ);
+    paid.forEach((amount, i) => {
+      const p = regs[i % regs.length].persons[0], back2 = i === refund ? noon(datePlus(first, -9)) : null;
+      add('INSERT INTO payment_records (id, con_id, con_name, ref, name, amount, paid_ms, refund_ms, refund_amount, created_ms, currency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        id(), key, name, 'DEMO-' + String(i + 1).padStart(4, '0'), p.first + ' ' + p.last, amount, noon(datePlus(first, -75 + i * 4)), back2, back2 ? amount : null, now, currency());
+    });
+    costs.forEach(([category, payee, amount, offset, tax = 0], i) => {
+      const d = datePlus(first, offset);
+      add(`INSERT INTO expenses (id, con_id, con_name, category, date, number, payee, note, amount, currency, paid_date, paid_recorded_ms, created_ms, tax) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+        id(), key, name, category, d, 'MUSTER-' + d.slice(0, 4) + '-' + String(i + 1).padStart(2, '0'), payee, amount, currency(), d, now, now, currency() === 'EUR' ? tax : 0);
+    });
+  };
+  pastMoney('demo-vorjahr', 'Demo-Con (Vorjahr)', 365, [16800, 8400, 17600, 9200, 8400, 16800, 5400, 18400, 8400, 9200, 16800, 8400, 17600, 5400, 9200], 8,
+    [['venue', 'Jugendherberge Musterstadt', 86000, -12], ['food', 'Musterküche', 38500, 2], ['helpers', 'Jugendherberge Musterstadt', 9600, 3], ['travel', 'Fahrtkosten Helferteam', 5200, 3], ['insurance', 'Muster-Assekuranz', 4500, -40], ['materials', 'Druckerei Spielstein', 3900, -6]]);
+  pastMoney('demo-vor-zwei-jahren', 'Demo-Con (vor zwei Jahren)', 730, [15600, 7800, 7800, 16200, 8600, 15600, 7800, 4900, 16200, 7800, 8600, 7800], -1,
+    [['venue', 'Jugendherberge Musterstadt', 82000, -10], ['food', 'Musterküche', 34200, 2], ['materials', 'Spieleladen Würfelglück', 11800, -20], ['insurance', 'Muster-Assekuranz', 4300, -38]]);
+  // … und ein eintägiger Spieletag im letzten halben Jahr: So zeigt ein Jahr mehrere Cons nebeneinander. Er hat 19 % Umsatzsteuer
+  // berechnet und Vorsteuer gezahlt – damit zeigt die Einnahmenüberschussrechnung (EÜR) auch die Steuerzeilen.
+  pastMoney('demo-spieletag', 'Demo-Spieletag', 180, [1500, 1500, 3000, 1500, 4500, 1500, 3000, 1500, 1500, 3000, 1500], -1,
+    [['venue', 'Bürgerhaus Musterstadt', 12000, -8], ['food', 'Bäckerei Musterkorn', 4600, 0, 301], ['materials', 'Druckerei Spielstein', 1450, -5, 232], ...(currency() === 'EUR' ? [['vat', 'Finanzamt Musterstadt', 3295, 40] as [Expense['category'], string, number, number]] : [])]);
+
+  // Warteliste mit mehreren Personen: zum Umsortieren mit dem Griff (Anmeldungen › Warteliste)
+  ([[['Paula', 'Krämer']], [['Robin', 'Stein'], ['Kim', 'Stein']], [['Levin', 'Ott']]] as [string, string][][]).forEach((ps, i) => {
+    const gid = id(), at = now - (9 - i * 3) * 864e5 - i * 37e5, type = Math.min(1, ps.length - 1);
+    add(`INSERT INTO registrations (id, con_id, ref_no, email, token_hash, status, note, amount, invite_ok, consent_ms, created_ms, updated_ms, status_ms) VALUES (?, ?, ?, ?, ?, 'waitlist', ?, ?, 0, ?, ?, ?, ?)`,
+      gid, C, ref + 1 + i, (ps[0][0] + '.' + ps[0][1]).toLowerCase().replace('ä', 'ae') + '@demo.invalid', 'demo-' + gid, i === 1 ? 'Wir kommen gern auch kurzfristig.' : '', ps.length * nights.length * TYPES[type].price, at, at, at, at + 36e5);
+    ps.forEach((p, k) => add(`INSERT INTO registrants (id, registration_id, con_id, sort, first_name, last_name, stay, days, lodging_type_id, meals, diet, allergies, roommate_wish) VALUES (?, ?, ?, ?, ?, ?, 'night', ?, ?, 1, 'normal', '', '')`,
+      id(), gid, C, k, p[0], p[1], JSON.stringify(nights), typeIds[type]));
+  });
+
+  // Papierkorb (Anmeldungen › Mehr Filter › Papierkorb): eine versehentlich gelöschte Anmeldung zum Zurückholen
+  const lost = id(), lostAt = now - 6 * 864e5;
+  add('INSERT INTO trash (id, con_id, label, data, deleted_ms, deleted_by) VALUES (?, ?, ?, ?, ?, ?)', lost, C, 'DEMO-' + String(ref + 4).padStart(4, '0') + ' · Finn Sandmann', JSON.stringify({
+    registrations: [{ id: lost, con_id: C, ref_no: ref + 4, email: 'finn.sandmann@demo.invalid', token_hash: 'demo-' + lost, status: 'pending', note: 'Komme mit dem Zug.', amount: nights.length * TYPES[1].price, invite_ok: 0,
+      consent_ms: lostAt, created_ms: lostAt, updated_ms: lostAt, status_ms: lostAt }],
+    registrants: [{ id: id(), registration_id: lost, con_id: C, sort: 0, first_name: 'Finn', last_name: 'Sandmann', stay: 'night', days: JSON.stringify(nights), lodging_type_id: typeIds[1], meals: 1, diet: 'normal', allergies: '', roommate_wish: '' }],
+  }), now - 5 * 3600e3, 'Admin');
+
+  // Frühere Cons im Archiv: Anmeldungen sind schon gelöscht, übrig sind nur Name und E-Mail von allen, die wieder eingeladen werden möchten
+  // (Stand wie nach „Daten nach der Con“). Füllt Einladungen › „Teilnehmende früherer Cons einladen“; Geld und Kennzahlen stehen oben getrennt.
+  const GUESTS: [string, string][] = [['Hannah', 'Wolf'], ['Moritz', 'Adler'], ['Selma', 'Yildiz'], ['Oskar', 'Lindner'], ['Carla', 'Neumann'], ['Tarek', 'Haddad'], ['Ida', 'Sommer'], ['Bruno', 'Keller'],
+    ['Nele', 'Petersen'], ['Anton', 'Vogt'], ['Mira', 'Schuster'], ['Kasper', 'Brandt'], ['Leonie', 'Roth'], ['Samuel', 'Fuchs'], ['Greta', 'Winkler'], ['Yusuf', 'Aydin'], ['Pia', 'Lorenz'], ['Henri', 'Busch']];
+  const mail = (f: string, l: string) => (f + '.' + l).toLowerCase() + '@demo.invalid';
+  // zwei aus der laufenden Demo-Con waren schon früher dabei: Sie werden beim Einladen übersprungen
+  const known = conf.slice(0, 2).map(g => ({ f: g.persons[0].first, l: g.persons[0].last, m: g.email }));
+  const pastInvites = (key: string, name: string, back: number, length: number, who: number[], knownN: number) => {
+    const first = datePlus(today, -back), over = now - (back - 10) * 864e5;
+    add(`INSERT INTO cons (id, slug, name, subtitle, first_day, last_day, start_time, end_time, time_zone, status, settings, created_ms, rev, archived_ms)
+         VALUES (?, ?, ?, 'Vorbei – nur noch im Archiv', ?, ?, '15:00', '14:00', ?, 'archived', ?, ?, 1, ?)`, key, key, name, first, datePlus(first, length - 1), TZ,
+      JSON.stringify(key === 'demo-spieletag' && currency() === 'EUR' ? { rechnung: { taxMode: 'rate', taxRate: 19 } } : {}), over - 120 * 864e5, over);
+    add('INSERT OR REPLACE INTO reg_settings (con_id, data, updated_ms) VALUES (?, ?, ?)', key, JSON.stringify({ enabled: false, purgedMs: over + 80 * 864e5 }), over + 80 * 864e5);
+    [...known.slice(0, knownN), ...who.map(i => ({ f: GUESTS[i][0], l: GUESTS[i][1], m: mail(...GUESTS[i]) }))].forEach((p, i) => {
+      const rid = id(), at = over - (100 - i) * 864e5;
+      add(`INSERT INTO registrations (id, con_id, ref_no, email, token_hash, status, note, orga_note, amount, invite_ok, consent_ms, created_ms, updated_ms, status_ms, access_sent_ms)
+           VALUES (?, ?, ?, ?, ?, 'purged', '', '', 0, 1, ?, ?, ?, ?, 2)`, rid, key, i + 1, p.m, 'geloescht:' + rid, at, at, over + 80 * 864e5, at);
+      add(`INSERT INTO registrants (id, registration_id, con_id, sort, first_name, last_name, stay, days, meals, diet, allergies, roommate_wish) VALUES (?, ?, ?, 0, ?, ?, 'night', '[]', 0, 'normal', '', '')`, id(), rid, key, p.f, p.l);
+    });
+  };
+  // Einige waren mehrmals dabei: „Alle früheren Cons“ lädt sie trotzdem nur einmal ein
+  pastInvites('demo-spieletag', 'Demo-Spieletag', 180, 1, [0, 1, 2, 3, 12, 13], 1);
+  pastInvites('demo-vorjahr', 'Demo-Con (Vorjahr)', 365, 4, [0, 1, 4, 5, 6, 7, 8, 9, 14], 2);
+  pastInvites('demo-vor-zwei-jahren', 'Demo-Con (vor zwei Jahren)', 730, 4, [0, 4, 5, 10, 11, 15], 0);
+  // Einladungsliste aus einer ganz gelöschten Con, und eine Person, die keine Einladungen mehr möchte
+  for (const i of [16, 17]) add('INSERT INTO invite_contacts (email, first_name, last_name, source_con, consent_ms, updated_ms) VALUES (?, ?, ?, ?, ?, ?)', mail(...GUESTS[i]), GUESTS[i][0], GUESTS[i][1], 'Demo-Con (gelöscht)', now - 1100 * 864e5, now - 900 * 864e5);
+  add('INSERT INTO invite_optout (email, created_ms) VALUES (?, ?)', mail(...GUESTS[9]), now - 200 * 864e5);
   return out;
 }

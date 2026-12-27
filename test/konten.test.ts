@@ -78,8 +78,14 @@ it('Konten: bezahlt → Zugangs-Mail mit Link, Passwort festlegen, Anmelden, and
     const acc = set.data.account.token;
     expect((await call(C + 'konto/einrichten', { token: tok, password: 'nochmal-passwort' })).status).toBe(404);
     // Pinnwand-Token funktioniert, „Name + PIN“ für eine Konto-Person geht nicht
+    // angemeldet bleiben zählt als Nutzung: Pinnwand öffnen (Token prüfen) setzt „zuletzt aktiv“ (für „nach X Jahren löschen“)
+    await DB().prepare("UPDATE accounts SET last_active_ms = 1000, purge_warned_ms = 5 WHERE username = 'nanni'").run();
     expect((await call(C + 'me', { tokens: [set.data.person.token] })).data.people[0].person.name).toBe('Anna Alb.');
-    expect((await call(C + 'identify', { name: 'Anna Alb.', pin: '6148' })).data.error).toMatch(/Benutzername und Passwort/);
+    const active = async () => (await DB().prepare("SELECT last_active_ms, purge_warned_ms FROM accounts WHERE username = 'nanni'").first()) as any;
+    for (let i = 0; i < 80 && (await active()).last_active_ms === 1000; i++) await sleep(25);
+    expect((await active()).last_active_ms).toBeGreaterThan(Date.now() - 60e3);
+    expect((await active()).purge_warned_ms).toBe(0);
+    expect((await call(C + 'identify', { name: 'Anna Alb.', pin: '6148' })).data.error).toMatch(/ein Konto/);
 
     // Anmelden: falsch → gleiche Meldung, Sperre nach 5
     expect((await call(C + 'konto/login', { username: 'nanni', password: 'falsch-falsch' }, { ip: '10.1.1.1' })).data.error).toBe('Benutzername oder Passwort stimmt nicht.');
@@ -107,8 +113,8 @@ it('Konten: bezahlt → Zugangs-Mail mit Link, Passwort festlegen, Anmelden, and
     expect((await call('c/zweite/konto/sitzung', {}, { account: acc })).data.notHere).toBeTruthy();
     // … und niemand kann den Namen per „Bist du das?“ + PIN übernehmen
     const grab = await call('c/zweite/identify', { name: 'Anna Al.', pin: '6148', claim: true });
-    expect(grab.status).toBe(409);
-    expect(grab.data.error).toMatch(/vergeben/);
+    expect(grab.status).toBe(403); // geschlossene Pinnwand: dieselbe Antwort wie bei jedem anderen Namen
+    expect(grab.data.error).toMatch(/Name oder PIN stimmt nicht/);
     expect((await call('c/konto/konto/sitzung', {}, { account: acc })).data.person.person.name).toBe('Anna Alb.');
 
     // Bestand von vor den Konten: kein automatischer Versand, erst auf Knopfdruck

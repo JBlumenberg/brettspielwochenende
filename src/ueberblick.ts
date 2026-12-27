@@ -1,10 +1,16 @@
+import { incidentTodo } from './stoerungen';
+import { openReports } from './module/anmeldung/selbstauskunft';
+import { failedAccess } from './module/konten/accounts';
 import type { Env } from './env';
 import { json } from './http';
 import { type ConRow, range, requireOrga } from './con';
-import { modulesOf } from './modulkatalog';
+import { modulesOf, paidOkSql } from './modulkatalog';
 import { loadRegSettings } from './module/anmeldung/registration';
 import { type Check, pruefeCon } from './pruefung';
 import { autoOf, doneMs, STEPS } from './purge';
+import { openCount } from './module/pinnwand/meldungen';
+// @ts-ignore – reines JavaScript-Modul, gemeinsam mit der Oberfläche
+import { arrivalState } from '../public/anwesenheit.js';
 
 /**
  * Orga-Cockpit (Plan 1): Zahlen für die Kacheln oben in der Verwaltung und „Zu erledigen“.
@@ -20,18 +26,25 @@ export async function overview(req: Request, env: Env, con: ConRow) {
   const out: Record<string, unknown> = { during, over, today };
 
   if (mods.anmeldung) {
-    const st = (await env.DB.prepare("SELECT status, COUNT(*) AS n FROM registrations WHERE con_id = ? AND status IN ('pending', 'confirmed', 'waitlist') GROUP BY status")
-      .bind(con.id).all<{ status: string; n: number }>()).results;
-    const n = (s: string) => st.find(x => x.status === s)?.n || 0;
-    out.regs = { pending: n('pending'), confirmed: n('confirmed'), waitlist: n('waitlist') };
+    // Zu entscheiden sind Anmeldungen; Plätze und Warteliste zählen Personen (wie in der Anmeldeliste)
+    const st = (await env.DB.prepare(`SELECT g.status, COUNT(DISTINCT g.id) AS regs, COUNT(p.id) AS people FROM registrations g LEFT JOIN registrants p ON p.registration_id = g.id
+        WHERE g.con_id = ? AND g.status IN ('pending', 'confirmed', 'waitlist') GROUP BY g.status`).bind(con.id).all<{ status: string; regs: number; people: number }>()).results;
+    const of = (s: string) => st.find(x => x.status === s);
+    out.regs = { pending: of('pending')?.regs || 0, places: of('confirmed')?.people || 0, waiting: of('waitlist')?.people || 0 };
     // wie der Filter „Noch nicht bezahlt“ in den Anmeldungen
-    const pay = await one<{ n: number; sum: number | null }>(`SELECT COUNT(*) AS n, SUM(COALESCE(amount_override, amount)) AS sum FROM registrations
-      WHERE con_id = ? AND status = 'confirmed' AND paid_ms IS NULL AND COALESCE(amount_override, amount) > 0`);
-    out.pay = { open: pay?.n || 0, sum: pay?.sum || 0 };
+    if (mods.zahlung) { // „Preise & Zahlung“ aus: keine Kachel „Noch nicht bezahlt“
+      // offen = noch nicht bezahlt oder nach der Zahlung teurer geworden (Rest)
+      const open = 'COALESCE(amount_override, amount) - CASE WHEN paid_ms IS NULL THEN 0 ELSE COALESCE(paid_amount, COALESCE(amount_override, amount)) END';
+      const pay = await one<{ n: number; sum: number | null }>(`SELECT COUNT(*) AS n, SUM(${open}) AS sum FROM registrations
+        WHERE con_id = ? AND status = 'confirmed' AND ${open} > 0`);
+      out.pay = { open: pay?.n || 0, sum: pay?.sum || 0 };
+    }
     if (during) {
-      const a = await one<{ total: number; missing: number }>(`SELECT COUNT(*) AS total, SUM(CASE WHEN r.checked_in_ms IS NULL THEN 1 ELSE 0 END) AS missing
-        FROM registrants r JOIN registrations g ON g.id = r.registration_id WHERE r.con_id = ? AND g.status = 'confirmed'`);
-      out.arrival = { total: a?.total || 0, missing: a?.missing || 0 };
+      const people = (await env.DB.prepare(`SELECT r.stay, r.days, r.checked_in_ms FROM registrants r JOIN registrations g ON g.id = r.registration_id
+        WHERE r.con_id = ? AND g.status = 'confirmed'`).bind(con.id).all<{ stay: string; days: string; checked_in_ms: number | null }>()).results;
+      // „fehlt“ nur, wer heute erwartet wird – nicht, wer erst später kommt oder dessen Zeitraum vorbei ist
+      out.arrival = { total: people.length, here: people.filter(p => p.checked_in_ms).length,
+        missing: people.filter(p => !p.checked_in_ms && arrivalState({ stay: p.stay, days: JSON.parse(p.days || '[]') }, today) === 'due').length };
     }
   }
 
@@ -64,26 +77,37 @@ export async function overview(req: Request, env: Env, con: ConRow) {
   if (mods.pinnwand && during) {
     const t = await one<{ tables: number; seats: number | null; players: number | null }>(`SELECT COUNT(*) AS tables, SUM(max_players) AS seats,
       SUM((SELECT COUNT(*) FROM seats s WHERE s.table_id = t.id AND s.kind = 'player')) AS players
-      FROM game_tables t WHERE t.con_id = ? AND t.day = ? AND t.status != 'deleted' AND t.multi_day = 0`, today);
+      FROM game_tables t WHERE t.con_id = ? AND t.day = ? AND t.status != 'deleted'`, today);
     out.tables = { today: t?.tables || 0, seats: t?.seats || 0, players: t?.players || 0 };
   }
 
   // Zu erledigen: vor der Con die Prüfregeln (11), dazu Offenes aus dem Betrieb
   // Admin-Sache: E-Mail-Versand (Startseite) und die Admin-Bereiche der Verwaltung – Orga ohne Admin sieht diese Punkte nicht
-  const adminOnly = (link: string) => link.startsWith('/#/') || /#(datenschutz|orgalinks|protokoll)$/.test(link);
+  const adminOnly = (link: string) => link.startsWith('/#/') || /#(datenschutz|orgalinks|protokoll|con|aussehen|module|anmeldung|rechtliches|texte|zimmer|essen|einladungen|rechnung)$/.test(link);
   const todo: Check[] = over ? [] : (await pruefeCon(env, con, undefined, new URL(req.url).origin)).filter(c => who.admin || !adminOnly(c.link));
   const at = (sec: string, label: string) => ({ link: '/c/' + con.slug + '/verwaltung#' + sec, label });
-  if (mods.anmeldung && !over && !(await loadRegSettings(env, con)).enabled)
+  if (who.admin && mods.anmeldung && !over && !(await loadRegSettings(env, con)).enabled)
     todo.unshift({ level: 'empfehlung', text: 'Die Anmeldung ist noch nicht geöffnet.', ...at('anmeldung', 'Anmeldung') });
   if (mods.konten && !over) {
     const n = (await one<{ n: number }>(`SELECT COUNT(*) AS n FROM registrations WHERE con_id = ? AND status = 'confirmed'
-      AND (paid_ms IS NOT NULL OR COALESCE(amount_override, amount) = 0) AND (access_sent_ms IS NULL OR access_sent_ms = 1)`))?.n || 0;
+      AND ${paidOkSql('registrations.')} AND (access_sent_ms IS NULL OR access_sent_ms = 1) AND NOT EXISTS (SELECT 1 FROM access_mails m JOIN registrants r ON r.id = m.registrant_id WHERE m.registration_id = registrations.id AND m.sent_ms IS NULL)`))?.n || 0;
     if (n) todo.push({ level: 'empfehlung', text: n === 1 ? 'Eine Zugangsmail zur Pinnwand ist noch nicht verschickt.' : n + ' Zugangsmails zur Pinnwand sind noch nicht verschickt.', ...at('anmeldungen', 'Anmeldungen') });
+    const bad = (await failedAccess(env, con.id)).size;
+    if (bad) todo.push({ level: 'kritisch', text: bad === 1 ? 'Eine Zugangsmail zur Pinnwand ließ sich nicht verschicken.' : bad + ' Zugangsmails zur Pinnwand ließen sich nicht verschicken.', ...at('anmeldungen', 'Anmeldungen') });
   }
   if (mods.rundmail) {
     const n = (await one<{ n: number }>("SELECT COUNT(*) AS n FROM mailing_recipients WHERE con_id = ? AND status = 'failed'"))?.n || 0;
     if (n) todo.push({ level: 'kritisch', text: n === 1 ? 'Eine Rundmail konnte nicht zugestellt werden.' : n + ' Rundmails konnten nicht zugestellt werden.', ...at('rundmail', 'Rundmail') });
   }
+  const rep = await openCount(env, con, who.admin);
+  if (rep.posts) todo.push({ level: 'kritisch', text: rep.intim ? 'Meldung zu intimen Bildern ohne Zustimmung: bitte sofort ansehen, spätestens nach 48 Stunden müssen sie weg.' : rep.posts === 1 ? 'Ein gemeldeter Beitrag wartet auf eine Entscheidung.' : rep.posts + ' gemeldete Beiträge warten auf eine Entscheidung.', ...at('meldungen', 'Meldungen') });
+  if (rep.privacy) todo.push({ level: 'kritisch', text: rep.late ? 'Datenschutz-Beschwerde: Die Frist für die Eingangsbestätigung endet bald oder ist schon vorbei.' : rep.privacy === 1 ? 'Eine Datenschutz-Beschwerde wartet auf eine Antwort.' : rep.privacy + ' Datenschutz-Beschwerden warten auf eine Antwort.', ...at('meldungen', 'Meldungen') });
+  if (who.admin) {
+    const { open: n, wait } = await openReports(env);
+    if (n) todo.push({ level: 'kritisch', text: n === 1 ? 'Jemand hat eine Datenauskunft angefordert.' : n + ' Personen haben eine Datenauskunft angefordert.', link: '/#/einstellungen/auskunft', label: 'Datenauskunft' });
+    if (wait) todo.push({ level: 'kritisch', text: wait === 1 ? 'Eine Datenauskunft wartet, weil der Mailversand gerade nicht geht. Danach verschickt die App sie von selbst.' : wait + ' Datenauskünfte warten, weil der Mailversand gerade nicht geht. Danach verschickt die App sie von selbst.', link: '/#/e-mail-versand', label: 'E-Mail-Versand' });
+  }
+  if (who.admin) for (const x of await incidentTodo(env)) todo.push({ ...x, link: '/#/einstellungen/stoerungen', label: 'Störungen' });
   if (who.admin && over) {
     const auto = autoOf(con);
     let open = 0;

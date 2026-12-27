@@ -4,7 +4,7 @@
 (async () => {
   const KEY = 'cv.adminToken';
   const tok = () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } };
-  const get = async (p, o = {}) => { const r = await fetch('/api/' + p, o); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Fehler ' + r.status); return d; };
+  const get = async (p, o = {}) => { const r = await fetch('/api/' + p, o); const d = await window.CV.json(r); if (!r.ok) throw new Error(d.error || 'Fehler ' + r.status); return d; };
   const auth = () => (tok() ? { authorization: 'Bearer ' + tok() } : {});
   let st; try { st = await get('status'); } catch { return; }
   if (!st.demo) return;
@@ -16,7 +16,19 @@
     @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .demo-bar{background:#3a2f12;color:#ffe9a8;border-color:#6b5520}}
     .demo-bar b{font-weight:800}.demo-bar .demo-txt{flex:1 1 320px}
     .demo-bar button{font:inherit;font-weight:700;border-radius:999px;border:1px solid currentColor;background:transparent;color:inherit;padding:5px 12px;cursor:pointer;min-height:34px}
-    .demo-bar button.demo-main{background:#2f7d4f;border-color:#2f7d4f;color:#fff}
+    .demo-bar button.demo-main{background:var(--brand,#2f7d4f);border-color:var(--brand,#2f7d4f);color:var(--on-brand,#fff)}
+    .demo-bar button.demo-tog{margin-left:auto;padding:3px 10px;min-height:30px;font-weight:600}
+    .demo-bar .demo-open{display:none}
+    .demo-bar.demo-min{position:fixed;top:var(--leiste-top,0px);transition:top .2s;left:0;z-index:60;padding:1px 10px 2px 8px;font-size:11.5px;line-height:1.45;
+      border:0;border-radius:0 0 10px 0;cursor:pointer;box-shadow:0 2px 8px #0004;flex-wrap:nowrap;gap:4px;white-space:nowrap}
+    .demo-bar.demo-min>:not(.demo-txt){display:none}.demo-bar.demo-min .demo-more{display:none}
+    .demo-bar.demo-min .demo-txt{flex:none}.demo-bar.demo-min .demo-open{display:inline}
+    .demo-bar.demo-min:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+    .demo-bar .demo-short{display:none}
+    @media (pointer:coarse){.demo-bar.demo-min::after{content:"";position:absolute;inset:0 -10px 0 0}}
+    @media (max-width:520px){.demo-bar.demo-min .demo-txt>b{display:none}.demo-bar.demo-min .demo-short{display:inline}}
+    /* oben links Platz für den Reiter lassen – nur dort, wo sonst etwas darunter läge (gemessen, s. u.) */
+    body.demo-chip .demo-dodge{padding-top:20px}
     .demo-dlg{max-width:min(760px,94vw);width:100%;border:0;border-radius:16px;padding:0;font:15px/1.45 system-ui,sans-serif}
     .demo-dlg::backdrop{background:rgba(0,0,0,.45)}.demo-dlg .demo-in{padding:18px 20px;max-height:80vh;overflow:auto}
     .demo-dlg h2{margin:0 0 6px;font-size:20px}.demo-dlg details{border:1px solid #ccc5;border-radius:10px;padding:8px 12px;margin:8px 0}
@@ -54,15 +66,34 @@
     } catch (e) { alert(e.message); b.disabled = false; }
   }
 
+  // Demo-Admin spielt mit: Gerät mit der Pinnwand-Person „Demo-Admin“ der Demo-Con verbinden (eigene Partien, Suche, Nachrichten).
+  // Einmal je Stand der Demo-Daten – nach dem Zurücksetzen gibt es die Person neu.
+  async function linkPlayer() {
+    let info = null; try { info = await get('demo'); } catch { return; }
+    if (!info?.seeded || !info.conSlug) return;
+    const MARK = 'cv.' + info.conSlug + '.demoPlayer', PEOPLE = 'cv.' + info.conSlug + '.people';
+    try { if (localStorage.getItem(MARK) === String(info.seeded.at)) return; } catch { return; }
+    let r; try { r = await get('demo/person', { method: 'POST', headers: { 'content-type': 'application/json', ...auth() }, body: '{}' }); } catch { return; }
+    let people = {}; try { people = JSON.parse(localStorage.getItem(PEOPLE) || '{}') || {}; } catch { people = {}; }
+    for (const k of Object.keys(people)) if (people[k] && people[k].name === r.person.name) delete people[k]; // alte Person von vor dem Zurücksetzen
+    const key = r.person.name.toLocaleLowerCase('de-DE').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+    people[key] = { token: r.person.token, id: r.person.id, name: r.person.name, nickname: r.person.nickname || '', firstName: r.person.firstName || '', lastName: r.person.lastName || '', demo: true };
+    try { localStorage.setItem(PEOPLE, JSON.stringify(people)); localStorage.setItem(MARK, String(info.seeded.at)); } catch { return; }
+    // auf der Pinnwand der Demo-Con gleich neu laden, damit „Meine“, Suche und Nachrichten erscheinen
+    if (location.pathname.replace(/\/$/, '') === '/c/' + info.conSlug) location.reload();
+  }
+
   // Leiste je nach Rolle; nach An- oder Abmelden ohne Neuladen neu aufbauen (Ereignis „cv-admin“ aus app.js/con-api.js, „storage“ aus anderen Tabs)
-  let shown = null, run = 0;
+  let shown = null, run = 0, dodgeNow = () => {};
+  addEventListener('resize', () => requestAnimationFrame(() => dodgeNow()));
   async function build() {
   const mine = ++run;
   let me = { admin: false };
   if (tok()) { try { me = await get('admin/me', { headers: auth() }); } catch { /* egal */ } }
   if (mine !== run) return;
+  if (me.admin && me.demo) linkPlayer();
   const bar = el('div', { class: 'demo-bar', role: 'note' },
-    el('span', { class: 'demo-txt' }, el('b', { text: '🧪 Demo' }), ' – alles hier ist öffentlich und wird jede Nacht zurückgesetzt. Bitte keine echten Daten eingeben. Mails gehen nicht raus.'));
+    el('span', { class: 'demo-txt' }, el('b', { text: '🧪 Demo' }), el('span', { class: 'demo-more', text: ' – alles hier ist öffentlich und wird jede Nacht zurückgesetzt. Bitte keine echten Daten eingeben. Mails gehen nicht raus.' })));
   if (!me.admin) {
     bar.append(el('button', { class: 'demo-main', type: 'button', text: 'Als Demo-Admin ausprobieren', onclick: async e => {
       e.target.disabled = true;
@@ -76,16 +107,48 @@
       if (info?.seeded) bar.append(el('small', { text: 'Demo-Daten vom ' + when(info.seeded.at) }));
       if (info?.orgaLink) bar.append(el('button', { type: 'button', text: '🔗 Orga-Link kopieren', title: 'Diesen Link kannst du weitergeben – er bleibt nach jedem Zurücksetzen gleich.', onclick: async e => {
         const link = location.origin + info.orgaLink;
-        try { await navigator.clipboard.writeText(link); e.target.textContent = '✓ Kopiert'; setTimeout(() => { e.target.textContent = '🔗 Orga-Link kopieren'; }, 2500); } catch { prompt('Orga-Link der Demo-Con:', link); }
+        if (await window.CV.copy(link)) { e.target.textContent = '✓ Kopiert'; setTimeout(() => { e.target.textContent = '🔗 Orga-Link kopieren'; }, 2500); } else { prompt('Orga-Link der Demo-Con:', link); }
       } }));
       const b = el('button', { type: 'button', text: info?.seeded ? 'Demo jetzt zurücksetzen' : 'Demo-Daten anlegen' });
       b.addEventListener('click', () => reseed(b));
       bar.append(b);
     }
   }
+  // Einklappen: dann nur ein kleiner Reiter „🧪 Demo ▾“ oben in der Mitte – fest stehend, braucht keinen Platz und
+  // bleibt beim Scrollen sichtbar (auch am Handy). Antippen klappt wieder auf. Gemerkt im Browser.
+  const KEY_MIN = 'cv.demo.barMin', isMin = () => { try { return localStorage.getItem(KEY_MIN) === '1'; } catch { return false; } };
+  const setMin = v => { try { localStorage.setItem(KEY_MIN, v ? '1' : '0'); } catch { /* privat */ } sync(); };
+  const tog = el('button', { class: 'demo-tog', type: 'button', text: 'Einklappen ▴', 'aria-expanded': 'true' });
+  bar.querySelector('.demo-txt').append(el('span', { class: 'demo-short', translate: 'no', text: '🧪' }), el('span', { class: 'demo-open', 'aria-hidden': 'true', text: ' ▾' }));
+  const sync = () => {
+    const m = isMin(); bar.classList.toggle('demo-min', m); document.body.classList.toggle('demo-chip', m);
+    dodge();
+    if (m) { bar.setAttribute('role', 'button'); bar.tabIndex = 0; bar.setAttribute('aria-expanded', 'false'); bar.title = 'Demo-Leiste aufklappen'; bar.setAttribute('aria-label', 'Demo-Leiste aufklappen'); }
+    else { bar.setAttribute('role', 'note'); bar.removeAttribute('tabindex'); bar.removeAttribute('aria-expanded'); bar.removeAttribute('title'); bar.removeAttribute('aria-label'); }
+  };
+  // Liegt oben links unter dem Reiter etwas Anklickbares (Logo, Link)? Dann rückt nur diese Kopfzeile etwas nach unten.
+  function dodge() {
+    if (!bar.isConnected || scrollY > 2) return; // alte Leiste (neu gebaut) bzw. gemessen wird nur ganz oben
+    const heads = document.querySelectorAll('.vw-top, header.top, .hero');
+    heads.forEach(h => h.classList.remove('demo-dodge'));
+    if (!isMin()) return;
+    const r = bar.getBoundingClientRect();
+    for (const h of heads) {
+      const hit = [...h.querySelectorAll(['a', 'button', 'img', 'svg', 'input', 'h1'].join())].some(x => {
+        const b = x.getBoundingClientRect();
+        return b.width && b.left < r.right + 4 && b.top + scrollY < r.bottom + 4;
+      });
+      if (hit) h.classList.add('demo-dodge');
+    }
+  }
+  tog.addEventListener('click', e => { e.stopPropagation(); setMin(true); });
+  bar.addEventListener('click', () => { if (isMin()) setMin(false); });
+  bar.addEventListener('keydown', e => { if (isMin() && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setMin(false); } });
+  bar.append(tog); sync();
   if (mine !== run) return;
   if (shown && shown.isConnected) shown.replaceWith(bar); else document.body.prepend(bar);
   shown = bar;
+  dodgeNow = dodge; dodge(); setTimeout(dodge, 800); setTimeout(dodge, 2500); // Seiten bauen ihre Kopfzeile teils erst nach dem Laden
   }
   await build();
   addEventListener('cv-admin', build);

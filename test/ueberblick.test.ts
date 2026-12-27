@@ -44,12 +44,12 @@ it('Überblick: Kacheln, Zu erledigen, nach der Con die offenen Löschschritte',
 
   const o = (await call(C + 'orga/ueberblick', undefined, T)).data;
   expect(o.during).toBe(true);
-  expect(o.regs).toEqual({ pending: 1, confirmed: 2, waitlist: 1 });
+  expect(o.regs, 'Plätze zählen Personen (2 Anmeldungen, 3 Personen)').toEqual({ pending: 1, places: 3, waiting: 1 });
   expect(o.pay).toEqual({ open: 1, sum: 3000 });
   expect(o.rooms).toEqual({ noRoom: 1, beds: 2, free: 2 });
   expect(o.polls).toEqual({ active: 1 });
   expect(o.tables).toEqual({ today: 1, seats: 4, players: 1 });
-  expect(o.arrival).toEqual({ total: 3, missing: 2 });
+  expect(o.arrival).toEqual({ total: 3, here: 1, missing: 2 });
   const todo = o.todo as { level: string; text: string; label: string }[];
   expect(todo.some(c => c.level === 'kritisch' && c.text === '2 Rundmails konnten nicht zugestellt werden.')).toBe(true);
   expect(todo.some(c => /Datenschutztext/.test(c.text))).toBe(true); // Prüfregeln aus der Vorabprüfung
@@ -77,7 +77,9 @@ it('Überblick: Kacheln, Zu erledigen, nach der Con die offenen Löschschritte',
   expect(asOrga.some((c: any) => c.link.startsWith('/#/'))).toBe(false);
   expect(asAdmin.some((c: any) => c.link.endsWith('#datenschutz'))).toBe(true); // automatisches Löschen aus
   expect(asOrga.some((c: any) => c.link.endsWith('#datenschutz'))).toBe(false);
-  expect(asOrga.length).toBe(asAdmin.length - 2);
+  expect(asAdmin.some((c: any) => c.link === "/#/einstellungen/impressum")).toBe(true); // Impressum fehlt (nur Admin)
+  expect(asAdmin.some((c: any) => c.link.endsWith('#texte'))).toBe(true); // Einrichtung der Anmeldung: Sache der Admins
+  expect(asOrga.filter((c: any) => /#(con|aussehen|module|anmeldung|texte|zimmer|essen|einladungen|rechnung)$/.test(c.link))).toEqual([]);
 
   for (const c of [...todo, ...o3.todo]) {
     expect(t(c.text, 'en'), c.text).not.toBe(c.text);

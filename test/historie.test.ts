@@ -25,11 +25,21 @@ it('Änderungshistorie: nur geänderte Teile, Wiederherstellen, Rückfrage bei s
   expect(h.map(e => e.action)).toEqual(['Essensplan gespeichert', 'Essensplan gespeichert']);
   expect(h[0].parts).toEqual(['Essenszeiten']);
   // letzte Änderung zurück → wieder 18:30, Eintrag „Wiederhergestellt …“ (selbst wieder rückgängig zu machen)
-  expect((await call(C + 'orga/historie/wiederherstellen', { id: h[0].id }, T)).status).toBe(200);
+  const rs = await call(C + 'orga/historie/wiederherstellen', { id: h[0].id }, T);
+  expect(rs.status).toBe(200);
   expect((await settings()).essen[day(20)].abend).toBe('18:30');
   h = await hist();
   expect(h[0].action).toMatch(/^Wiederhergestellt: Essensplan gespeichert/);
   expect(h[1].restoredMs).toBeGreaterThan(0);
+  // „Rückgängig“ in der Verwaltung = den neuen Eintrag wiederherstellen (seine id kommt mit der Antwort)
+  expect(rs.data.undoId).toBe(h[0].id);
+  expect((await call(C + 'orga/historie/wiederherstellen', { id: rs.data.undoId, force: true }, T)).status).toBe(200);
+  expect((await settings()).essen[day(20)].abend).toBe('19:00');
+  h = await hist();
+  expect(h[0].action).toBe('Rückgängig gemacht: Essensplan gespeichert');
+  expect((await call(C + 'orga/historie/wiederherstellen', { id: h[0].id, force: true }, T)).status).toBe(200);
+  expect((await settings()).essen[day(20)].abend).toBe('18:30');
+  h = await hist();
   // erste Änderung zurück, obwohl seitdem geändert: Rückfrage (409), mit force geht es – vorher gab es keine Essenszeiten
   await call(C + 'orga/meals', { essen: { [day(20)]: { abend: '20:00' } } }, T);
   h = await hist();
@@ -98,7 +108,7 @@ it('Änderungshistorie: nur geänderte Teile, Wiederherstellen, Rückfrage bei s
   await call(C + 'orga/historie/wiederherstellen', { id: h[0].id }, T);
   expect(JSON.parse((await DB().prepare("SELECT r.data FROM reg_settings r JOIN cons c ON c.id = r.con_id WHERE c.slug = 'hist'").first()).data).prices.dayGuest).toBe(1000);
 
-  // Orga-Link: sieht die Historie und darf wiederherstellen; Fremde nicht; Einträge zu Anmeldungen stehen nicht drin
+  // Orga-Link: sieht die Historie, stellt aber nur wieder her, was sie selbst ändern darf; Fremde nicht; Einträge zu Anmeldungen stehen nicht drin
   const key = (await call(C + 'orga/keys', { label: 'Theke' }, T)).data.key;
   const orga = { token: (await call(C + 'orga/login', { key })).data.token };
   expect((await hist(orga)).length).toBeGreaterThan(5);
@@ -113,7 +123,10 @@ it('Änderungshistorie: nur geänderte Teile, Wiederherstellen, Rückfrage bei s
   await call(C + 'orga/settings', { ...base, subtitle: 'Frühling' }, T);
   await call(C + 'orga/settings', { ...base, subtitle: 'Sommer' }, T);
   const sub = (await hist()).filter(e => e.parts.join() === 'Untertitel');
-  const q = await call(C + 'orga/historie/wiederherstellen', { id: sub[1].id }, orga);
+  expect((await call(C + 'orga/historie/wiederherstellen', { id: sub[1].id, force: true }, orga)).status).toBe(403); // Eckdaten der Con: nur Admins
+  const essen = (await hist(orga)).find(e => e.parts.join() === 'Essenszeiten'); expect(essen.canRestore).toBe(true);
+  expect((await call(C + 'orga/historie/wiederherstellen', { id: essen.id, force: true }, orga)).status).toBe(200);
+  const q = await call(C + 'orga/historie/wiederherstellen', { id: sub[1].id }, T);
   expect(q.status).toBe(409);
   expect(q.data.error).toMatch(/Untertitel \(jetzt „Sommer“\)/);
   // Modul Protokoll aus: keine Historie

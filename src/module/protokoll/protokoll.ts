@@ -1,3 +1,4 @@
+import { symbol } from '../../currency';
 import type { Env } from '../../env';
 import type { ConRow } from '../../con';
 import type { Module, Scope } from '../../module';
@@ -6,6 +7,11 @@ import { sha256Hex } from '../../crypto';
 import { loadRegSettings } from '../anmeldung/registration';
 import { modulesOf } from '../../modulkatalog';
 import { type Undo, type UndoKind, diffState, listHistory, readState, restoreHistory } from './historie';
+import { DEMO_USER, isDemo } from '../../demo/demo-basis';
+import { langOf } from '../../i18n/i18n';
+import { auditLines, auditText } from './englisch';
+// @ts-ignore – reines JavaScript-Modul, gemeinsam mit der Oberfläche
+import { LAND } from '../../../public/laender.js';
 
 /**
  * Modul „Protokoll“: Wer hat wann was geändert – Admins, Orga-Links und das System (zeitgesteuerte Mails, Archiv).
@@ -44,9 +50,17 @@ export function noteChanges(env: Env, old: Record<string, unknown>, neu: Record<
     const a = (old || {})[k], b = (neu || {})[k], key = prefix + k;
     if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a)) { noteChanges(env, a as Record<string, unknown>, b as Record<string, unknown>, labels, key + '.'); continue; }
     if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    // Listen (Räume, Tische, Zimmer …): was dazukam und was wegfiel, statt nur „geändert“
+    if (Array.isArray(a) && Array.isArray(b)) {
+      const name = (x: unknown) => typeof x === 'string' || typeof x === 'number' ? String(x) : String((x as Record<string, unknown>)?.name ?? (x as Record<string, unknown>)?.label ?? (x as Record<string, unknown>)?.title ?? '');
+      const na = a.map(name).filter(Boolean), nb = b.map(name).filter(Boolean), plus = nb.filter(x => !na.includes(x)), minus = na.filter(x => !nb.includes(x)), few = (l: string[]) => l.slice(0, 5).map(x => '„' + x.slice(0, 40) + '“').join(', ') + (l.length > 5 ? ' …' : '');
+      const what = [plus.length ? 'neu ' + few(plus) : '', minus.length ? 'entfernt ' + few(minus) : ''].filter(Boolean).join(', ');
+      note(env, (labels[key] || key) + ': ' + (what || 'geändert')); continue;
+    }
     // Bezeichnung „…|€“: Betrag in Cent als Euro zeigen
     const raw = labels[key] || key, money = raw.endsWith('|€'), label = money ? raw.slice(0, -2) : raw;
     const sa = money && typeof a === 'number' ? euro(a) : show(a), sb = money && typeof b === 'number' ? euro(b) : show(b);
+    if (sa && sa === sb) continue; // z. B. Feld neu dazugekommen, aber leer: nichts, was jemand geändert hat
     note(env, sa && sb ? label + ': ' + sa + ' → ' + sb : label + ': geändert');
   }
 }
@@ -81,7 +95,7 @@ interface Rule {
   undo?: UndoKind;
 }
 const yn = (v: unknown) => v ? 'ja' : 'nein';
-const euro = (c: unknown) => typeof c === 'number' ? (c / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €' : '';
+const euro = (c: unknown) => typeof c === 'number' ? (c / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + symbol() : '';
 const quote = (s: unknown) => s ? '„' + String(s).slice(0, 80) + '“' : '';
 const STATUS: Record<string, string> = { pending: 'eingegangen', confirmed: 'angemeldet', waitlist: 'Warteliste', ghost: 'geghostet', cancelled: 'storniert' };
 const regTarget = async (c: Ctx) => {
@@ -116,15 +130,22 @@ const regFields = (b: B) => [
 const CON_RULES: Rule[] = [
   // Anmeldung
   { re: /^orga\/anmeldung\/einstellungen$/, area: 'Anmeldung', action: 'Einstellungen der Anmeldung gespeichert', undo: 'reg' },
-  { re: /^orga\/anmeldung\/entscheiden$/, area: 'Anmeldung', action: c => (c.b.decision === 'zusage' ? 'Zusage' : c.b.decision === 'warteliste' ? 'Warteliste' : 'Entscheidung') + ' für ' + (Array.isArray(c.b.ids) ? c.b.ids.length : 0) + ' Anmeldung(en)', detail: c => c.b.subject ? 'Betreff: ' + quote(c.b.subject) : '' },
+  { re: /^orga\/anmeldung\/entscheiden$/, area: 'Anmeldung', action: c => (c.b.decision === 'zusage' ? 'Zusage' : c.b.decision === 'warteliste' ? 'Warteliste' : 'Entscheidung') + ' für ' + (n => n + (n === 1 ? ' Anmeldung' : ' Anmeldungen'))(Array.isArray(c.b.ids) ? c.b.ids.length : 0), detail: c => c.b.subject ? 'Betreff: ' + quote(c.b.subject) : '' },
+  { re: /^orga\/anmeldung\/warteliste$/, area: 'Anmeldung', action: c => c.b.reset ? 'Warteliste wieder nach Anmeldezeitpunkt sortiert' : 'Warteliste umsortiert' },
   { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/delete$/, area: 'Anmeldung', target: regTarget, action: c => (c as any).t + ' gelöscht' },
   { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/mail$/, area: 'Anmeldung', target: regTarget, action: c => 'Mail an ' + (c as any).t, detail: c => c.b.subject ? 'Betreff: ' + quote(c.b.subject) : '' },
-  { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/auskunft\/senden$/, area: 'Anmeldung', target: regTarget, action: c => 'Datenauskunft (Art. 15 DSGVO) geschickt: ' + (c as any).t, detail: c => c.res?.to ? 'an ' + c.res.to : '' },
+  { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/auskunft\/senden$/, area: 'Anmeldung', target: regTarget, action: c => 'Datenauskunft geschickt: ' + (c as any).t, detail: c => c.res?.to ? 'an ' + c.res.to : '' },
   { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/zugang$/, area: 'Anmeldung', target: regTarget, action: c => 'Pinnwand-Zugang geschickt: ' + (c as any).t },
+  { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/buchung$/, area: 'Anmeldung', target: regTarget, action: c => (c as any).t + ' bearbeitet' },
+  { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/eingang$/, area: 'Anmeldung', target: regTarget, action: c => (c as any).t + ': Zahlung aus dem Kontoauszug übernommen', detail: c => 'Eingang: ' + euro(c.b.cents) + ' am ' + String(c.b.day).split('-').reverse().join('.') },
   { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})$/, area: 'Anmeldung', target: regTarget, action: c => (c as any).t + ' geändert', detail: c => regFields(c.b) },
   { re: /^orga\/anmeldung\/person\/([0-9a-f-]{36})\/zugang-zuruecksetzen$/, area: 'Anmeldung', target: regPersonTarget, action: c => 'Pinnwand-Zugang zurückgesetzt: ' + (c as any).t },
-  { re: /^orga\/anmeldung\/person\/([0-9a-f-]{36})\/(zimmer|checkin|pinnwand|angaben|essen)$/, area: 'Anmeldung', target: regPersonTarget,
-    action: c => (c as any).t + ': ' + ({ zimmer: 'Zimmer zugewiesen', checkin: 'Ankunft', pinnwand: 'Pinnwand verknüpft', angaben: 'Angaben geändert', essen: 'Essen geändert' } as Record<string, string>)[c.m[2]] },
+  { re: /^orga\/anmeldung\/person\/([0-9a-f-]{36})\/(zimmer|checkin|pinnwand|angaben|essen|helfer)$/, area: 'Anmeldung', target: regPersonTarget,
+    action: c => (c as any).t + ': ' + ({ zimmer: 'Zimmer zugewiesen', checkin: 'Ankunft', pinnwand: 'Pinnwand verknüpft', angaben: 'Angaben geändert', essen: 'Essen geändert', helfer: 'Helfer geändert' } as Record<string, string>)[c.m[2]] },
+  // Rechnungen (Einzelheiten mit Nummer kommen aus rechnung.ts)
+  { re: /^orga\/rechnungen\/(aussteller|einstellungen)$/, area: 'Rechnungen', action: c => c.m[1] === 'aussteller' ? 'Rechnungsaussteller geändert' : 'Rechnungs-Einstellungen geändert' },
+  { re: /^orga\/rechnungen\/erstellen$/, area: 'Rechnungen', action: 'Rechnung erstellt' },
+  { re: /^orga\/rechnungen\/[0-9a-f-]{36}\/(stornieren|senden)$/, area: 'Rechnungen', action: c => c.m[1] === 'senden' ? 'Rechnung per Mail verschickt' : 'Rechnung storniert' },
   { re: /^orga\/anmeldung\/zimmer-zuweisen$/, area: 'Übernachtung & Zimmer', action: 'Zimmer zugeordnet (Zimmerplan)' },
   { re: /^orga\/anmeldung\/(zimmerarten|zimmer)\/([0-9a-f-]{36})\/delete$/, area: 'Übernachtung & Zimmer', action: c => (c.m[1] === 'zimmer' ? 'Zimmer' : 'Zimmerart') + ' gelöscht' },
   { re: /^orga\/anmeldung\/(zimmerarten|zimmer)(\/[0-9a-f-]{36})?$/, area: 'Übernachtung & Zimmer', action: c => (c.m[1] === 'zimmer' ? 'Zimmer' : 'Zimmerart') + (c.m[2] ? ' geändert' : ' angelegt') + (c.b.name ? ': ' + quote(c.b.name) : '') },
@@ -144,7 +165,7 @@ const CON_RULES: Rule[] = [
   { re: /^orga\/module$/, area: 'Module', action: 'Module geändert', undo: 'con' },
   { re: /^orga\/rooms$/, area: 'Pinnwand', action: 'Raumliste gespeichert', undo: 'places' },
   { re: /^orga\/tische$/, area: 'Pinnwand', action: 'Tischliste gespeichert', undo: 'places' },
-  { re: /^orga\/raumplan\/(bild|loeschen|plaetze)$/, area: 'Pinnwand', action: c => ({ bild: 'Raumplan hochgeladen', loeschen: 'Raumplan gelöscht', plaetze: 'Tische auf dem Raumplan platziert' } as Record<string, string>)[c.m[1]]
+  { re: /^orga\/raumplan\/(bild|loeschen|plaetze|skizze)$/, area: 'Pinnwand', action: c => ({ bild: 'Raumplan hochgeladen', loeschen: 'Raumplan gelöscht', plaetze: 'Tische auf dem Raumplan platziert', skizze: 'Raumskizze gespeichert' } as Record<string, string>)[c.m[1]]
     + (c.res?.room ? ': ' + quote(c.res.room) : '') },
   { re: /^orga\/messages\/delete$/, area: 'Pinnwand', action: 'Mitteilung gelöscht' },
   { re: /^orga\/messages$/, area: 'Pinnwand', action: c => 'Mitteilung ' + (c.b.id ? 'geändert' : 'veröffentlicht'), detail: c => c.b.title ? quote(c.b.title) : '' },
@@ -158,6 +179,10 @@ const CON_RULES: Rule[] = [
   // Kochen, Rezepte
   { re: /^orga\/kochen\/(eintrag|eintrag-loeschen|rezept|rezept-loeschen)$/, area: 'Kochen & Einkaufen',
     action: c => ({ eintrag: 'Eintrag gespeichert', 'eintrag-loeschen': 'Eintrag gelöscht', rezept: 'Rezept gespeichert', 'rezept-loeschen': 'Rezept gelöscht' } as Record<string, string>)[c.m[1]] + (c.b.title ? ': ' + quote(c.b.title) : '') },
+  { re: /^orga\/kueche\/links$/, area: 'Küche', action: c => 'Küchen-Link erstellt (' + (c.b.names ? 'mit' : 'ohne') + ' Namen)' + (c.b.label ? ': ' + quote(c.b.label) : '') },
+  { re: /^orga\/kueche\/links\/delete$/, area: 'Küche', action: 'Küchen-Link gesperrt' },
+  { re: /^orga\/kueche\/zaehlung$/, area: 'Küche', action: c => c.b.full === true ? 'Küche zählt in vollen Tagen' : 'Küche zählt genau nach An- und Abreise' },
+  { re: /^orga\/kueche\/allergie$/, area: 'Küche', action: 'Allergie-Angabe geändert' }, // ohne Inhalt: Gesundheitsangaben gehören nicht ins Protokoll
   { re: /^orga\/kueche\/allergie-loeschen$/, area: 'Küche', action: 'Allergie-Angabe gelöscht' },
   { re: /^orga\/rezeptsammlung\/(speichern|loeschen|zuruecksetzen)$/, area: 'Rezeptsammlung',
     action: c => 'Rezept ' + ({ speichern: 'gespeichert', loeschen: 'gelöscht bzw. ausgeblendet', zuruecksetzen: 'auf das Original zurückgesetzt' } as Record<string, string>)[c.m[1]] + (c.b.title ? ': ' + quote(c.b.title) : '') },
@@ -174,6 +199,8 @@ const API_RULES: Rule[] = [
   { re: /^\/api\/admin\/login$/, area: 'Admin', action: 'Angemeldet', open: c => String(c.b.username || '').toLowerCase() },
   { re: /^\/api\/admin\/reset$/, area: 'Admin', action: 'Passwort des Haupt-Admins mit dem Einrichtungscode zurückgesetzt', open: () => 'Einrichtungscode' },
   { re: /^\/api\/admin\/invite\/accept$/, area: 'Admins', action: 'Admin-Einladung angenommen', open: c => String(c.b.username || 'neuer Admin').toLowerCase() },
+  { re: /^\/api\/admin\/auskunft$/, area: 'Datenauskunft', action: c => 'Selbstauskunft: ' + (c.b.mode === 'ask' ? 'ein Admin verschickt sie' : 'geht sofort automatisch raus') },
+  { re: /^\/api\/admin\/auskunft\/(senden|erledigt)$/, area: 'Datenauskunft', action: c => c.m[1] === 'senden' ? 'Angeforderte Datenauskunft geschickt' : 'Anfrage zur Datenauskunft als erledigt abgehakt', detail: c => c.res?.to ? 'an ' + c.res.to : '' },
   { re: /^\/api\/admin\/password$/, area: 'Admin', action: 'Eigenes Passwort geändert' },
   { re: /^\/api\/admin\/username$/, area: 'Admin', action: c => 'Benutzername geändert' + (c.b.username ? ' in ' + quote(c.b.username) : '') },
   { re: /^\/api\/admin\/2fa\/(enable|disable|recovery)$/, area: 'Admin', action: c => ({ enable: 'Zwei-Faktor eingeschaltet', disable: 'Zwei-Faktor ausgeschaltet', recovery: 'Neue Wiederherstellungscodes' } as Record<string, string>)[c.m[1]] },
@@ -184,9 +211,17 @@ const API_RULES: Rule[] = [
   { re: /^\/api\/admin\/mail$/, area: 'E-Mail-Versand', action: c => c.b.off === true ? 'E-Mail-Versand ausgeschaltet' : 'E-Mail-Versand eingerichtet' + (c.b.kind ? ' (' + c.b.kind + ')' : ''), detail: c => typeof c.b.perDay === 'number' ? 'Tagesgrenze: ' + c.b.perDay : '' },
   { re: /^\/api\/admin\/mail\/test$/, area: 'E-Mail-Versand', action: 'Testmail verschickt' },
   { re: /^\/api\/admin\/theme$/, area: 'Admin', action: c => 'Farbschema der Startseite' + (c.b.theme ? ': ' + c.b.theme : '') },
+  { re: /^\/api\/admin\/leistung$/, area: 'Admin', action: c => {
+    const h = c.b.hours;
+    if (!h) return 'Datenbank-Turbo ausgeschaltet';
+    return 'Datenbank-Turbo eingeschaltet: ' + (h === 'unlimited' ? 'unbegrenzt' : h === 1 ? '1 Stunde' : h === 24 ? '1 Tag' : Number(h) / 24 + ' Tage');
+  } },
+  { re: /^\/api\/admin\/land$/, area: 'Admin', action: c => c.b.land ? 'Land des Veranstalters: ' + ((LAND as Record<string, { name: string }>)[String(c.b.land)]?.name || '') : 'Postanschrift für Einladungs-Mails geändert' },
   { re: /^\/api\/admin\/sprache$/, area: 'Admin', action: c => 'Sprache für alle: ' + (c.b.lang === 'en' ? 'Englisch' : 'Deutsch') },
   { re: /^\/api\/admin\/github$/, area: 'Admin', action: 'GitHub-Verknüpfung (Update holen) geändert' },
   { re: /^\/api\/admin\/update-ausblenden$/, area: 'Admin', action: c => c.b.version ? 'Update-Hinweis für Version ' + c.b.version + ' ausgeblendet' : 'Update-Hinweis wieder eingeblendet' },
+  { re: /^\/api\/admin\/verbrauch$/, area: 'Admin', action: c => c.b.off === true ? 'Schlüssel für die Verbrauchsanzeige entfernt' : 'Schlüssel für die Verbrauchsanzeige hinterlegt' },
+  { re: /^\/api\/admin\/sicherung\/monatlich$/, area: 'Admin', action: c => 'Zusätzlich je eine Sicherung pro Monat: ' + (c.b.on === true ? 'an' : 'aus') },
   { re: /^\/api\/admin\/archiv-loeschen$/, area: 'Admin', action: c => 'Archivierte Cons automatisch löschen: ' + (c.b.months ? 'nach ' + c.b.months + ' Monaten' : 'aus') },
   { re: /^\/api\/admin\/protokoll\/einstellungen$/, area: 'Protokoll', action: c => 'Protokoll aufbewahren: ' + (c.b.days ? Math.round(Number(c.b.days) / 30) + ' Monate' : '') },
   { re: /^\/api\/cons$/, area: 'Cons', action: c => 'Con angelegt: ' + quote(c.b.name) },
@@ -195,14 +230,15 @@ const API_RULES: Rule[] = [
 ];
 
 /* ---------- Schreiben ---------- */
-async function write(env: Env, e: { actor: Actor; con?: { id: string; name: string } | null; area: string; action: string; detail?: string; undo?: Undo | null }) {
-  await env.DB.prepare('INSERT INTO audit_log (ms, actor_kind, actor, con_id, con_name, area, action, detail, undo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+async function write(env: Env, e: { actor: Actor; con?: { id: string; name: string } | null; area: string; action: string; detail?: string; undo?: Undo | null }): Promise<number> {
+  const r = await env.DB.prepare('INSERT INTO audit_log (ms, actor_kind, actor, con_id, con_name, area, action, detail, undo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(Date.now(), e.actor.kind, e.actor.name.slice(0, 120), e.con?.id ?? null, e.con?.name ?? '', e.area, e.action.slice(0, 300), (e.detail || '').slice(0, 2000),
       e.undo ? JSON.stringify(e.undo) : null).run();
+  return Number(r.meta.last_row_id) || 0;
 }
 /** Eintrag des Systems (Zeitsteuerung): z. B. „Erinnerung an 5 Eingeladene verschickt“. Fehler werden nur geloggt. */
-export async function logSystem(env: Env, area: string, action: string, detail = '', con?: { id: string; name: string } | null) {
-  try { await write(env, { actor: { kind: 'system', name: 'System' }, con, area, action, detail }); } catch (e) { console.error('Protokoll', e); }
+export async function logSystem(env: Env, area: string, action: string, detail = '', con?: { id: string; name: string } | null, undo?: Undo | null) {
+  try { await write(env, { actor: { kind: 'system', name: 'System' }, con, area, action, detail, undo }); } catch (e) { console.error('Protokoll', e); }
 }
 
 async function around(req: Request, env: Env, scope: Scope, run: () => Promise<Response>): Promise<Response> {
@@ -230,6 +266,7 @@ async function around(req: Request, env: Env, scope: Scope, run: () => Promise<R
   if (!res.ok) return res;
   try {
     if (/json/.test(res.headers.get('content-type') || '')) { try { ctx.res = await res.clone().json() as B; } catch { /* egal */ } }
+    if (ctx.res?.need2fa) return res; // Passwort stimmte, angemeldet ist noch niemand
     const who = actor || { kind: 'admin' as const, name: rule.open!(ctx) || 'unbekannt' };
     const action = typeof rule.action === 'string' ? rule.action : await rule.action(ctx);
     const detail = [rule.detail ? rule.detail(ctx) : '', ...env.AUDIT].filter(Boolean).join('\n');
@@ -244,7 +281,7 @@ export const historyList = listHistory;
 /** Wiederherstellen; der Eintrag dazu ist selbst wieder rückgängig zu machen. Nur, wenn das Modul Protokoll an ist (siehe Modul-Adressen). */
 export const historyRestore = (req: Request, env: Env, con: ConRow) => restoreHistory(req, env, con, async (u, action) => {
   const who = (await actorOf(req, env)) || { kind: 'orga' as const, name: 'Orga' };
-  await write(env, { actor: who, con: { id: con.id, name: con.name }, area: 'Änderungshistorie', action, undo: u });
+  return write(env, { actor: who, con: { id: con.id, name: con.name }, area: 'Änderungshistorie', action, undo: u });
 });
 
 /* ---------- Ansehen (nur Admins) ---------- */
@@ -257,31 +294,51 @@ const keepDays = async (env: Env) => {
   const n = Number(r ? JSON.parse(r.value) : DEFAULT_DAYS);
   return (KEEP_DAYS as readonly number[]).includes(n) ? n : DEFAULT_DAYS;
 };
-const PAGE = 100;
+const PAGE = 100, CHUNK = 1000, SCAN = 5000;
+/** Für die Suche: Groß/klein, Umlaute und ß gleich behandeln (wie fold() in der Verwaltung). */
+const foldText = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/([aou])e/g, '$1');
 async function list(req: Request, env: Env, url: URL) {
   await requireAdmin(req, env);
+  const lang = await langOf(req, env);
   const p = url.searchParams, where: string[] = [], vals: unknown[] = [];
+  // Demo-Besucher sehen nicht, was die echten Admins getan haben (sonst stünden deren Namen da)
+  const visitor = isDemo(env) && (await actorOf(req, env))?.name === DEMO_USER;
+  if (visitor) { where.push("(actor_kind != 'admin' OR actor = ?)"); vals.push(DEMO_USER); }
   let con = p.get('con') || '';
   // aus der Verwaltung einer Con: Kürzel statt id
   if (p.get('slug')) con = (await env.DB.prepare('SELECT id FROM cons WHERE slug = ?').bind(p.get('slug')).first<{ id: string }>())?.id || '_keine';
   if (con === '_instanz') where.push('con_id IS NULL'); else if (con) { where.push('con_id = ?'); vals.push(con); }
   if (p.get('area')) { where.push('area = ?'); vals.push(p.get('area')); }
   if (p.get('actor')) { where.push('actor = ?'); vals.push(p.get('actor')); }
-  const q = (p.get('q') || '').trim().slice(0, 80);
-  if (q) { where.push('(action LIKE ? OR detail LIKE ? OR actor LIKE ? OR con_name LIKE ?)'); vals.push(...Array(4).fill('%' + q.replace(/[%_]/g, '') + '%')); }
+  const q = foldText((p.get('q') || '').trim().slice(0, 80));
   const before = Number(p.get('before') || 0);
   if (before > 0) { where.push('id < ?'); vals.push(before); }
-  const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
-  const rows = (await env.DB.prepare(`SELECT id, ms, actor_kind, actor, con_id, con_name, area, action, detail FROM audit_log ${w} ORDER BY id DESC LIMIT ${PAGE + 1}`).bind(...vals)
-    .all<{ id: number; ms: number; actor_kind: string; actor: string; con_id: string | null; con_name: string; area: string; action: string; detail: string }>()).results;
+  type Row = { id: number; ms: number; actor_kind: string; actor: string; con_id: string | null; con_name: string; area: string; action: string; detail: string };
+  const read = async (limit: number, below = 0) => { const c = below ? [...where, 'id < ?'] : where;
+    return (await env.DB.prepare(`SELECT id, ms, actor_kind, actor, con_id, con_name, area, action, detail FROM audit_log ${c.length ? 'WHERE ' + c.join(' AND ') : ''} ORDER BY id DESC LIMIT ${limit}`)
+      .bind(...vals, ...(below ? [below] : [])).all<Row>()).results; };
+  // Gesucht wird hier statt in der Datenbank: Gespeichert ist Deutsch, auf Englisch sieht man die Übersetzung – gefunden wird beides, auch ohne Umlaute.
+  // Höchstens SCAN Einträge je Abruf; bleibt etwas übrig, geht es mit „Ältere laden“ (next) dort weiter.
+  let rows: Row[] = [], next = 0;
+  if (!q) { rows = await read(PAGE + 1); if (rows.length > PAGE) next = rows[PAGE - 1].id; }
+  else for (let seen = 0, below = 0; ;) {
+    const part = await read(CHUNK, below); seen += part.length;
+    for (const r of part) if (rows.length <= PAGE && foldText([r.action, r.detail, r.actor, r.con_name, r.area, ...(lang === 'en' ? [auditText(r.action, lang), auditLines(r.detail || '', lang), auditText(r.area, lang), r.actor_kind === 'admin' ? '' : auditText(r.actor, lang)] : [])].join('\n')).includes(q)) rows.push(r);
+    if (rows.length > PAGE) { next = rows[PAGE - 1].id; break; }
+    if (part.length < CHUNK) break;
+    below = part[part.length - 1].id; if (seen >= SCAN) { next = below; break; }
+  }
   const [areas, actors, cons] = await Promise.all([
     env.DB.prepare('SELECT DISTINCT area FROM audit_log ORDER BY area').all<{ area: string }>(),
-    env.DB.prepare('SELECT DISTINCT actor FROM audit_log ORDER BY actor').all<{ actor: string }>(),
+    env.DB.prepare('SELECT DISTINCT actor FROM audit_log' + (visitor ? " WHERE actor_kind != 'admin' OR actor = '" + DEMO_USER + "'" : '') + ' ORDER BY actor').all<{ actor: string }>(),
     env.DB.prepare("SELECT con_id, MAX(con_name) AS name FROM audit_log WHERE con_id IS NOT NULL GROUP BY con_id ORDER BY MAX(ms) DESC").all<{ con_id: string; name: string }>(),
   ]);
   return json({
-    entries: rows.slice(0, PAGE).map(r => ({ id: r.id, ms: r.ms, actorKind: r.actor_kind, actor: r.actor, conId: r.con_id, conName: r.con_name, area: r.area, action: r.action, detail: r.detail })),
-    more: rows.length > PAGE, areas: areas.results.map(x => x.area), actors: actors.results.map(x => x.actor),
+    entries: rows.slice(0, PAGE).map(r => ({ id: r.id, ms: r.ms, actorKind: r.actor_kind, actor: r.actor_kind === 'admin' ? r.actor : auditText(r.actor, lang), conId: r.con_id, conName: r.con_name,
+      area: auditText(r.area, lang), action: auditText(r.action, lang), detail: auditLines(r.detail || '', lang) })),
+    // Filter: gesucht wird nach dem gespeicherten (deutschen) Wert, angezeigt die Übersetzung
+    more: next > 0, next, areas: areas.results.map(x => x.area), actors: actors.results.map(x => x.actor),
+    names: Object.fromEntries([...areas.results.map(x => x.area), ...actors.results.map(x => x.actor).filter(a => /^(Orga-Link|System)/.test(a))].map(x => [x, auditText(x, lang)])),
     cons: cons.results.map(x => ({ id: x.con_id, name: x.name })), keepDays: await keepDays(env), keepOptions: KEEP_DAYS,
   });
 }

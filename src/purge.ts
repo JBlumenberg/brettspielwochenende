@@ -1,14 +1,23 @@
+import { dropBackupsStmts } from './sicherung';
 import type { Env } from './env';
 import { ApiError, json, readBody } from './http';
 import { type ConRow, bump, orgaOf, range, settingsOf } from './con';
 import { loadRegSettings } from './module/anmeldung/registration';
+import { type PersonRow, costOf, toIn, typesOf } from './module/anmeldung/signup';
 import { qrSvg } from './qr';
 import { isDemo } from './demo/demo-basis';
 import { logSystem } from './module/protokoll/protokoll';
 import { isDeleteWord } from './rules';
+import { clearPrefixStmt } from './lock';
 import { captureSafe } from './kennzahlen';
+import { keepPaymentsStmt } from './zahlungen';
+import { rememberSplit } from './euer';
+import { keepNoStmts } from './einwilligung';
 
 /**
+ * Die Schritte dürfen in jeder Reihenfolge laufen (test/loeschreihenfolge.test.ts): Am Ende ist dasselbe weg, und nichts kommt wieder –
+ * nach den Pinnwand-Daten legt sich niemand neu an (needBoard), nach den Nachrichten gibt es keine neuen (needMessages), und nach den
+ * Anmeldedaten bleibt eine „automatisch“ geschlossene Pinnwand zu (boardClosed).
  * Datenschutz nach der Con (nur Admin; vor dem Ende auch möglich, z. B. für Test- oder importierte Daten – die Oberfläche warnt dann):
  *  - Anmeldedaten löschen: Wer Einladungen zu künftigen Cons zugestimmt hat, behält nur Vor-/Nachname und E-Mail
  *    (für die Einladung); alles andere – Begleitpersonen, Tage, Zimmer, Essen, Allergien, Bemerkungen, Zahlung – wird gelöscht.
@@ -17,13 +26,13 @@ import { captureSafe } from './kennzahlen';
  *    Einstellungen, Räume, Mitteilungen und Essensplan bleiben; die Con bleibt als leere Hülle bestehen.
  *  - Sensible Daten löschen (für direkt nach der Con): Gesundheitsdaten nach Art. 9 DSGVO (Allergien und Unverträglichkeiten,
  *    Ernährungsform, Rauchen, Hinweise aus Essensabfragen), freie Bemerkungen der Teilnehmenden (können Gesundheitsangaben
- *    enthalten) und weitere persönliche Angaben (Geschlecht, „unter 18“ mit Aufsichtsperson, Zimmerwunsch, Tarif). Anmeldungen,
+ *    enthalten) und weitere persönliche Angaben (Geschlecht, „unter 18“ mit Aufsichtsperson, Zimmerwunsch und -aufteilung, Tarif). Anmeldungen,
  *    Zahlungen, Zimmer und Pinnwand bleiben.
  *  - Private Nachrichten löschen: Tisch-Chats, Direktnachrichten, Flohmarkt-Nachrichten und Push-Abos. Tische, Personen,
  *    Flohmarkt-Angebote und Statistik bleiben.
  */
 /** Anmeldungs-Angaben, die „Sensible Daten löschen“ leert (Spalten von registrants). */
-const SENSITIVE = "allergies != '' OR diet != 'normal' OR smoker != '' OR gender != '' OR minor != 0 OR guardian != '' OR roommate_wish != '' OR tariff_id != ''";
+const SENSITIVE = "allergies != '' OR diet != 'normal' OR smoker != '' OR gender != '' OR minor != 0 OR guardian != '' OR roommate_wish != '' OR room_group != 0 OR tariff_id != ''";
 const POLLS = 'poll_id IN (SELECT id FROM meal_polls WHERE con_id = ?)';
 const markDone = (env: Env, con: ConRow, key: string) =>
   env.DB.prepare(`UPDATE cons SET settings = json_set(COALESCE(NULLIF(settings, ''), '{}'), '$.${key}', ?) WHERE id = ?`).bind(Date.now(), con.id);
@@ -37,7 +46,7 @@ const ended = (con: ConRow) => Date.now() >= range(con).endMs;
 export async function qrCode(req: Request, env: Env, con: ConRow) {
   if (!(await orgaOf(req, env, con)).orga) fail(401, 'Nur für die Orga.');
   const b = await readBody(req);
-  const ok = (text: string) => /^https:\/\/\S{1,200}$/.test(text) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/\S{1,180}$/.test(text);
+  const ok = (text: string) => /^https?:\/\/[^\s/]+(\/\S*)?$/.test(text) && text.length <= 208; // http: eigener Server im Heimnetz ohne Zertifikat
   // Mehrere auf einmal (Tischaufsteller, bis 200 Tische)
   if (Array.isArray(b.texts)) {
     const texts = b.texts.map(t => String(t ?? ''));
@@ -55,12 +64,14 @@ export async function purgeOverview(req: Request, env: Env, old: ConRow) {
   const s = await loadRegSettings(env, con) as unknown as { purgedMs?: number };
   const n = async (sql: string) => (await env.DB.prepare(sql).bind(con.id).first<{ n: number }>())?.n || 0;
   const cs = settingsOf(con) as unknown as { boardPurgedMs?: number; sensitivePurgedMs?: number; messagesPurgedMs?: number };
-  const auto = autoOf(con), endMs = range(con).endMs;
+  const auto = autoOf(con), endMs = range(con).endMs, base = purgeBaseMs(con);
   return json({
     ended: ended(con), endMs, autoDays: AUTO_DAYS,
-    auto: Object.fromEntries(STEPS.map(k => [k, auto[k] ? { days: auto[k], atMs: endMs + auto[k] * DAY } : null])),
+    auto: Object.fromEntries(STEPS.map(k => [k, auto[k] ? { days: auto[k], atMs: base + auto[k] * DAY } : null])),
     regs: {
       purgedMs: s.purgedMs || 0,
+      // bezahlte Anmeldungen bzw. schon festgehaltene Zahlungen: bleiben unter Einstellungen › Zahlungsunterlagen
+      payments: await n('SELECT COUNT(*) AS n FROM (SELECT id FROM registrations WHERE con_id = ?1 AND paid_ms IS NOT NULL AND COALESCE(paid_amount, amount_override, amount) > 0 UNION SELECT id FROM payment_records WHERE con_id = ?1)'),
       total: await n('SELECT COUNT(*) AS n FROM registrations WHERE con_id = ?'),
       open: await n("SELECT COUNT(*) AS n FROM registrations WHERE con_id = ? AND status != 'purged'"),
       keep: await n("SELECT COUNT(*) AS n FROM registrations WHERE con_id = ? AND invite_ok = 1 AND status IN ('confirmed', 'waitlist', 'pending', 'purged')"),
@@ -97,10 +108,13 @@ export async function purgeRegistrations(req: Request, env: Env, con: ConRow) {
   return purgeOverview(req, env, con);
 }
 async function doRegistrations(env: Env, con: ConRow) {
+  await rememberSplit(env, con); // Steueraufteilung der Zahlungen, solange Personen und Preise noch da sind
   await captureSafe(env, con, 'regs'); // Kennzahlen zuerst (nur Zahlen, nach dem Ende; Fehler halten das Löschen nicht auf)
   const keep = "invite_ok = 1 AND status IN ('confirmed', 'waitlist', 'pending', 'purged')";
   const s = await loadRegSettings(env, con);
   await env.DB.batch([
+    ...keepNoStmts(env, con.id),
+    keepPaymentsStmt(env, con.id), // Zahlungsunterlagen zuerst festhalten (Name, Betrag, Verwendungszweck, Datum)
     env.DB.prepare('DELETE FROM mailing_recipients WHERE con_id = ?').bind(con.id),
     env.DB.prepare('DELETE FROM mailings WHERE con_id = ?').bind(con.id),
     env.DB.prepare('DELETE FROM invites WHERE con_id = ?').bind(con.id),
@@ -110,11 +124,14 @@ async function doRegistrations(env: Env, con: ConRow) {
     // mit Einwilligung: nur Name und E-Mail der anmeldenden Person bleiben
     env.DB.prepare("DELETE FROM cook_entries WHERE con_id = ? AND who LIKE 'r:%'").bind(con.id), // Koch-/Bestellangaben aus der Anmeldung
     env.DB.prepare('DELETE FROM registrants WHERE con_id = ? AND sort > 0').bind(con.id),
+    env.DB.prepare('DELETE FROM access_mails WHERE registration_id IN (SELECT id FROM registrations WHERE con_id = ?)').bind(con.id),
     env.DB.prepare(`UPDATE registrants SET nickname = '', email = NULL, days = '[]', lodging_type_id = NULL, lodging_id = NULL, meals = 0, diet = 'normal',
-      allergies = '', roommate_wish = '', person_id = NULL, account_id = NULL, checked_in_ms = NULL, minor = 0, guardian = '', gender = '', smoker = '', meal_answers = '{}', tariff_id = '' WHERE con_id = ?`).bind(con.id),
-    env.DB.prepare(`UPDATE registrations SET token_hash = 'geloescht:' || id, note = '', orga_note = '', amount = 0, amount_override = NULL, paid_ms = NULL, paid_amount = NULL,
+      allergies = '', roommate_wish = '', room_group = 0, person_id = NULL, account_id = NULL, checked_in_ms = NULL, minor = 0, guardian = '', gender = '', smoker = '', meal_answers = '{}', tariff_id = '', cost_kept = NULL, username_wish = '', helper = 0 WHERE con_id = ?`).bind(con.id),
+    env.DB.prepare(`UPDATE registrations SET token_hash = 'geloescht:' || id, mail_token_hash = NULL, note = '', orga_note = '', billing = '', amount = 0, waived = 0, amount_override = NULL, paid_ms = NULL, paid_amount = NULL,
       access_sent_ms = 2, status = 'purged' WHERE con_id = ?`).bind(con.id), // nur noch Quelle für Einladungen: zählt nirgends als angemeldet
+    env.DB.prepare('UPDATE registrations SET booking_details = NULL WHERE con_id = ?').bind(con.id), // Zahlungsart und Beleg (eigene Anweisung: der Zahlungsverlauf hält oben noch den alten Stand fest)
     env.DB.prepare('UPDATE reg_settings SET data = ?, updated_ms = ? WHERE con_id = ?').bind(JSON.stringify({ ...s, enabled: false, purgedMs: Date.now() }), Date.now(), con.id),
+    ...dropBackupsStmts(env, con.id),
   ]);
 }
 
@@ -128,8 +145,9 @@ async function doBoard(env: Env, con: ConRow) {
   const settings = { ...settingsOf(con), boardPurgedMs: Date.now() };
   // Reihenfolge wegen Verweisen: erst Nachrichten/Tische, dann Personen (Rest hängt per CASCADE an Personen und Tischen)
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM cook_entries WHERE con_id = ?').bind(con.id), // wer kocht/bestellt, Kochteams
+    env.DB.prepare("DELETE FROM cook_entries WHERE con_id = ? AND who NOT LIKE 'r:%'").bind(con.id), // wer kocht/bestellt, Kochteams (Angaben aus der Anmeldung gehören zu „Anmeldedaten“)
     env.DB.prepare('DELETE FROM direct_messages WHERE con_id = ?').bind(con.id),
+    env.DB.prepare("DELETE FROM reports WHERE con_id = ? AND NOT (kind = 'privacy' AND status = 'open')").bind(con.id), // eine offene Datenschutz-Beschwerde muss noch beantwortet werden
     env.DB.prepare('DELETE FROM market_items WHERE con_id = ?').bind(con.id),
     env.DB.prepare('DELETE FROM game_wishes WHERE con_id = ?').bind(con.id),
     env.DB.prepare('DELETE FROM game_interest WHERE con_id = ?').bind(con.id),
@@ -142,8 +160,9 @@ async function doBoard(env: Env, con: ConRow) {
     env.DB.prepare('DELETE FROM activity WHERE con_id = ?').bind(con.id),
     env.DB.prepare('DELETE FROM seen WHERE con_id = ?').bind(con.id),
     env.DB.prepare('DELETE FROM people WHERE con_id = ?').bind(con.id),
-    env.DB.prepare('DELETE FROM lockouts WHERE key LIKE ? OR key LIKE ?').bind('pin:' + con.id + ':%', 'pinday:' + con.id + ':%'),
+    ...['pin:', 'pinday:'].map(k => clearPrefixStmt(env, k + con.id + ':')),
     env.DB.prepare('UPDATE cons SET settings = ? WHERE id = ?').bind(JSON.stringify(settings), con.id),
+    ...dropBackupsStmts(env, con.id),
     bump(env, con.id),
   ]);
 }
@@ -153,12 +172,23 @@ export async function purgeSensitive(req: Request, env: Env, con: ConRow) {
   await doSensitive(env, con);
   return purgeOverview(req, env, con);
 }
+/** Mit dem Tarif verschwindet die Ermäßigung: den Beitrag je Person als Zahl behalten, wenn er zum Betrag der Anmeldung passt. */
+async function keepCosts(env: Env, con: ConRow) {
+  const { results } = await env.DB.prepare(`SELECT p.*, g.amount + g.waived AS reg_sum FROM registrants p JOIN registrations g ON g.id = p.registration_id
+    WHERE p.con_id = ? AND p.registration_id IN (SELECT registration_id FROM registrants WHERE con_id = ? AND tariff_id != '')`).bind(con.id, con.id).all<PersonRow & { registration_id: string; reg_sum: number }>();
+  if (!results.length) return [];
+  const [s, types] = await Promise.all([loadRegSettings(env, con), typesOf(env, con)]), tmap = new Map(types.map(t => [t.id, t])), regs = new Map<string, { id: string; cost: number; sum: number }[]>();
+  for (const r of results) regs.set(r.registration_id, [...(regs.get(r.registration_id) || []), { id: r.id, cost: costOf(s, tmap, [{ ...toIn(r), helper: false }]).total, sum: r.reg_sum }]);
+  return [...regs.values()].filter(ps => ps.reduce((a, p) => a + p.cost, 0) === ps[0].sum)
+    .flatMap(ps => ps.map(p => env.DB.prepare('UPDATE registrants SET cost_kept = ? WHERE id = ?').bind(p.cost, p.id)));
+}
 async function doSensitive(env: Env, con: ConRow) {
   await env.DB.batch([
-    env.DB.prepare(`UPDATE registrants SET allergies = '', diet = 'normal', smoker = '', gender = '', minor = 0, guardian = '', roommate_wish = '', tariff_id = '' WHERE con_id = ? AND (${SENSITIVE})`).bind(con.id),
+    ...await keepCosts(env, con),
+    env.DB.prepare(`UPDATE registrants SET allergies = '', diet = 'normal', smoker = '', gender = '', minor = 0, guardian = '', roommate_wish = '', room_group = 0, tariff_id = '' WHERE con_id = ? AND (${SENSITIVE})`).bind(con.id),
     env.DB.prepare("UPDATE registrations SET note = '' WHERE con_id = ? AND note != ''").bind(con.id),
     env.DB.prepare(`UPDATE meal_entries SET note = '', diet = 'normal' WHERE ${POLLS} AND (note != '' OR diet != 'normal')`).bind(con.id),
-    markDone(env, con, 'sensitivePurgedMs'),
+    markDone(env, con, 'sensitivePurgedMs'), ...dropBackupsStmts(env, con.id),
     bump(env, con.id),
   ]);
 }
@@ -175,7 +205,8 @@ async function doMessages(env: Env, con: ConRow) {
     env.DB.prepare('DELETE FROM direct_messages WHERE con_id = ?').bind(con.id),
     env.DB.prepare('DELETE FROM market_messages WHERE item_id IN (SELECT id FROM market_items WHERE con_id = ?)').bind(con.id),
     env.DB.prepare('DELETE FROM push_subs WHERE con_id = ?').bind(con.id),
-    markDone(env, con, 'messagesPurgedMs'),
+    env.DB.prepare("DELETE FROM reports WHERE con_id = ? AND kind IN ('chat', 'dm', 'marketmsg')").bind(con.id), // Meldungen enthalten den Wortlaut
+    markDone(env, con, 'messagesPurgedMs'), ...dropBackupsStmts(env),
     bump(env, con.id),
   ]);
 }
@@ -194,6 +225,9 @@ export function autoOf(con: ConRow): Partial<Record<Step, number>> {
   for (const k of STEPS) { const n = Number(a[k]); if ((AUTO_DAYS as readonly number[]).includes(n)) out[k] = n; }
   return out;
 }
+/** Ab wann die Löschfristen zählen: Ende der Con – bzw. der Zeitpunkt, an dem das Ende nachträglich in die Vergangenheit
+ *  gelegt wurde (ein Vertipper im Datum löscht so nicht sofort, sondern frühestens nach der eingestellten Frist). */
+export const purgeBaseMs = (con: ConRow) => Math.max(range(con).endMs, Number((settingsOf(con) as unknown as { endMovedMs?: number }).endMovedMs) || 0);
 /** Schon erledigt? (dann läuft der Schritt nicht noch einmal) */
 export async function doneMs(env: Env, con: ConRow, k: Step): Promise<number> {
   if (k === 'regs') return ((await loadRegSettings(env, con)) as unknown as { purgedMs?: number }).purgedMs || 0;
@@ -221,10 +255,10 @@ export async function autoPurge(env: Env, now = Date.now()): Promise<string[]> {
   const { results } = await env.DB.prepare("SELECT * FROM cons WHERE settings LIKE '%autoPurge%'").all<ConRow>();
   const done: string[] = [];
   for (const con of results) {
-    const auto = autoOf(con), endMs = range(con).endMs;
+    const auto = autoOf(con), endMs = range(con).endMs, base = purgeBaseMs(con);
     for (const k of STEPS) {
       const d = auto[k];
-      if (!d || now < endMs + d * DAY || await doneMs(env, con, k) >= endMs) continue; // vor dem Ende gelöscht (Testdaten) zählt nicht
+      if (!d || now < base + d * DAY || await doneMs(env, con, k) >= endMs) continue; // vor dem Ende gelöscht (Testdaten) zählt nicht
       const fresh = (await env.DB.prepare('SELECT * FROM cons WHERE id = ?').bind(con.id).first<ConRow>()) || con;
       await RUN[k](env, fresh);
       await logSystem(env, 'Daten nach der Con', STEP_NAME[k] + ' automatisch gelöscht (' + d + (d === 1 ? ' Tag' : ' Tage') + ' nach der Con)', '', { id: con.id, name: con.name });

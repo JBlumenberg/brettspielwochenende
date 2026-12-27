@@ -1,12 +1,13 @@
 // Tabellen lesen und schreiben, ohne fremde Bibliothek: CSV (Komma, Semikolon oder Tab) und Excel (.xlsx, erstes Blatt).
 // Gebraucht von „Von Hand einladen“ (Adressen aus einer Datei übernehmen, Vorlage herunterladen).
 // .xlsx ist ein ZIP mit XML-Dateien: Lesen entpackt mit DecompressionStream, Schreiben legt die Dateien unkomprimiert ab.
+import { T } from './verwaltung-i18n.js';
 
 /** Datei → Zeilen (Array von Zellen-Texten). Wirft eine verständliche Meldung bei unbekanntem Format. */
 export async function readTable(file) {
   const name = (file.name || '').toLowerCase(), buf = new Uint8Array(await file.arrayBuffer());
   if (buf[0] === 0x50 && buf[1] === 0x4b) return readXlsx(buf); // „PK“ = ZIP = .xlsx
-  if (name.endsWith('.xls') || (buf[0] === 0xd0 && buf[1] === 0xcf)) throw new Error('Alte Excel-Dateien (.xls) kann die Seite nicht lesen – bitte in Excel als .xlsx oder CSV speichern.');
+  if (name.endsWith('.xls') || (buf[0] === 0xd0 && buf[1] === 0xcf)) throw new Error(T('Alte Excel-Dateien (.xls) kann die Seite nicht lesen – bitte in Excel als .xlsx oder CSV speichern.'));
   let text = new TextDecoder('utf-8').decode(buf);
   if (text.includes('�')) text = new TextDecoder('windows-1252').decode(buf); // CSV aus deutschem Excel
   return parseCsv(text.replace(/^﻿/, ''));
@@ -36,7 +37,7 @@ async function unzip(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), files = new Map();
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) throw new Error('Die Datei ist keine gültige Excel-Datei.');
+  if (eocd < 0) throw new Error(T('Die Datei ist keine gültige Excel-Datei.'));
   let p = dv.getUint32(eocd + 16, true);
   const n = dv.getUint16(eocd + 10, true), dec = new TextDecoder();
   for (let k = 0; k < n; k++) {
@@ -52,7 +53,7 @@ async function unzip(buf) {
     if (!f) return null;
     const start = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true), raw = buf.subarray(start, start + f.size);
     if (f.method === 0) return dec.decode(raw);
-    if (f.method !== 8 || typeof DecompressionStream === 'undefined') throw new Error('Diese Excel-Datei kann der Browser nicht entpacken – bitte als CSV speichern.');
+    if (f.method !== 8 || typeof DecompressionStream === 'undefined') throw new Error(T('Diese Excel-Datei kann der Browser nicht entpacken – bitte als CSV speichern.'));
     return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
   };
 }
@@ -61,13 +62,27 @@ async function readXlsx(buf) {
   const shared = await get('xl/sharedStrings.xml');
   const strings = shared ? [...xml(shared).getElementsByTagName('si')].map(si => [...si.getElementsByTagName('t')].map(t => t.textContent).join('')) : [];
   const sheet = await get('xl/worksheets/sheet1.xml');
-  if (!sheet) throw new Error('In der Excel-Datei wurde kein Tabellenblatt gefunden.');
+  if (!sheet) throw new Error(T('In der Excel-Datei wurde kein Tabellenblatt gefunden.'));
+  // Echte Datumszellen stehen als fortlaufende Tageszahl in der Datei; dass es ein Tag ist, verrät nur das Zellformat
+  const styles = await get('xl/styles.xml'), book = await get('xl/workbook.xml'), shift = book && /date1904="(1|true)"/i.test(book) ? 1462 : 0, dates = new Set();
+  if (styles) {
+    const x = xml(styles), code = new Map([...x.getElementsByTagName('numFmt')].map(f => [f.getAttribute('numFmtId'), f.getAttribute('formatCode') || '']));
+    const isDate = id => { const n = Number(id); if ((n >= 14 && n <= 17) || n === 22 || (n >= 27 && n <= 36) || (n >= 50 && n <= 58)) return true;
+      const c = (code.get(id) || '').replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''); return /d/i.test(c) && /[my]/i.test(c); };
+    [...(x.getElementsByTagName('cellXfs')[0]?.getElementsByTagName('xf') || [])].forEach((f, i) => { if (isDate(f.getAttribute('numFmtId'))) dates.add(String(i)); });
+  }
+  const p2 = n => String(n).padStart(2, '0');
+  const number = (v, style) => {
+    if (!/^-?\d+(\.\d+)?(E[+-]?\d+)?$/i.test(v)) return v;
+    if (dates.has(style) && Number(v) + shift >= 61) { const d = new Date((Math.floor(Number(v)) + shift - 25569) * 864e5); return p2(d.getUTCDate()) + '.' + p2(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear(); }
+    return /\.\d{3,}|E/i.test(v) ? String(Number(Number(v).toPrecision(15))) : v; // 35.299999999999997 → 35.3 (so speichert Excel Kommazahlen)
+  };
   const col = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
   const rows = [...xml(sheet).getElementsByTagName('row')].map(r => {
     const out = [];
     [...r.getElementsByTagName('c')].forEach((c, i) => {
       const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0];
-      const val = t === 's' ? strings[Number(v && v.textContent)] ?? '' : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map(x => x.textContent).join('') : v ? v.textContent : '';
+      const val = t === 's' ? strings[Number(v && v.textContent)] ?? '' : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map(x => x.textContent).join('') : v ? (t && t !== 'n' ? v.textContent : number(v.textContent, c.getAttribute('s'))) : '';
       out[c.getAttribute('r') ? col(c.getAttribute('r')) : i] = String(val).trim();
     });
     return Array.from(out, x => x || '');
@@ -110,9 +125,11 @@ export function xlsxBlob(rows, sheetName = 'Tabelle1') {
     ['xl/worksheets/sheet1.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="' + ns + 'spreadsheetml/2006/main"><cols><col min="1" max="1" width="32" customWidth="1"/><col min="2" max="3" width="18" customWidth="1"/></cols><sheetData>' + data + '</sheetData></worksheet>'],
   ]);
 }
+/** Zelle für CSV: Was Excel als Formel ausführen würde (beginnt mit = + - @), bekommt ein ' davor – Zahlen bleiben Zahlen. */
+export const csvSafe = x => { const v = String(x ?? ''); return /^[=+\-@\t\r]/.test(v) && !/^-?\d+([.,]\d+)?$/.test(v) ? "'" + v : v; };
 /** Zeilen → CSV mit Semikolon und BOM (öffnet in deutschem Excel richtig). */
 export function csvBlob(rows) {
-  const q = v => /[";\n\r]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+  const q = x => { const v = csvSafe(x); return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   return new Blob(['﻿' + rows.map(r => r.map(q).join(';')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
 }
 

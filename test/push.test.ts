@@ -14,6 +14,7 @@ it('Web-Push-Verschlüsselung entspricht RFC 8291, Anhang A', async () => {
 });
 
 import { exports } from 'cloudflare:workers';
+import { bis } from './hilfen-warten';
 const call = async (path: string, body?: unknown, person?: string, token?: string) => {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (person) headers['x-person'] = person;
@@ -34,12 +35,12 @@ it('Push beim Nachrücken (Abmelden, Entfernen, mehr Plätze, Person löschen); 
   // Gerät von Willi abonniert Push (Schlüssel eines „Browsers“)
   const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
   const p256dh = toB64u(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer), auth = toB64u(crypto.getRandomValues(new Uint8Array(16)));
-  expect((await call(C + 'push/subscribe', { endpoint: 'https://push.example/abc', keys: { p256dh, auth } }, w)).status).toBe(200);
+  expect((await call(C + 'push/subscribe', { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh, auth } }, w)).status).toBe(200);
   const sent: { url: string; headers: Headers }[] = [], orig = globalThis.fetch;
   let status = 201;
   globalThis.fetch = (async (input: RequestInfo, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : (input as Request).url;
-    if (url.startsWith('https://push.example/')) { sent.push({ url, headers: new Headers(init?.headers) }); return new Response(null, { status }); }
+    if (url.startsWith('https://fcm.googleapis.com/fcm/send/')) { sent.push({ url, headers: new Headers(init?.headers) }); return new Response(null, { status }); }
     return orig(input as any, init);
   }) as typeof fetch;
   try {
@@ -47,7 +48,7 @@ it('Push beim Nachrücken (Abmelden, Entfernen, mehr Plätze, Person löschen); 
     await call(C + 'tables/' + t + '/join', {}, a);
     await call(C + 'tables/' + t + '/wait', {}, w);
     await call(C + 'tables/' + t + '/leave', {}, a); // Willi rückt nach
-    await new Promise(r => setTimeout(r, 50));
+    await bis(() => sent.length >= 1);
     expect(sent).toHaveLength(1);
     expect(sent[0].headers.get('content-encoding')).toBe('aes128gcm');
     expect(sent[0].headers.get('authorization')).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=/);
@@ -57,7 +58,7 @@ it('Push beim Nachrücken (Abmelden, Entfernen, mehr Plätze, Person löschen); 
     const antonId = (await call(C + 'orga/people', undefined, undefined, admin)).data.people.find((p: any) => p.name === 'Anton').id;
     status = 410; // Abo inzwischen abgelaufen
     await call(C + 'orga/people/' + antonId + '/delete', {}, undefined, admin);
-    await new Promise(r => setTimeout(r, 50));
+    await bis(() => sent.length >= 2);
     expect(sent).toHaveLength(2);
     const tb = (await call(C + 'board')).data.tables.find((x: any) => x.id === t2);
     expect(tb.players.map((p: any) => p.name)).toEqual(['Willi']);
@@ -81,15 +82,15 @@ it('Push bei Mitteilung der Orga: an alle Geräte der Con, je Gerät einmal, in 
   const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
   const keys = { p256dh: toB64u(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer), auth: toB64u(crypto.getRandomValues(new Uint8Array(16))) };
   // Ein Gerät mit zwei Personen (dasselbe Abo zweimal) und 44 weitere Geräte
-  await call(C + 'push/subscribe', { endpoint: 'https://push.example/geraet-00', keys }, p1);
-  await call(C + 'push/subscribe', { endpoint: 'https://push.example/geraet-00', keys }, p2);
-  const DB = (testEnv as any).DB, row = await DB.prepare("SELECT * FROM push_subs WHERE endpoint = 'https://push.example/geraet-00' LIMIT 1").first();
+  await call(C + 'push/subscribe', { endpoint: 'https://fcm.googleapis.com/fcm/send/geraet-00', keys }, p1);
+  await call(C + 'push/subscribe', { endpoint: 'https://fcm.googleapis.com/fcm/send/geraet-00', keys }, p2);
+  const DB = (testEnv as any).DB, row = await DB.prepare("SELECT * FROM push_subs WHERE endpoint = 'https://fcm.googleapis.com/fcm/send/geraet-00' LIMIT 1").first();
   for (let i = 1; i <= 44; i++) await DB.prepare('INSERT INTO push_subs (endpoint, token_hash, person_id, con_id, p256dh, auth, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind('https://push.example/geraet-' + String(i).padStart(2, '0'), row.token_hash, row.person_id, row.con_id, row.p256dh, row.auth, Date.now()).run();
+    .bind('https://fcm.googleapis.com/fcm/send/geraet-' + String(i).padStart(2, '0'), row.token_hash, row.person_id, row.con_id, row.p256dh, row.auth, Date.now()).run();
   const sent: string[] = [], orig = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : (input as Request).url;
-    if (url.startsWith('https://push.example/')) { sent.push(url); return new Response(null, { status: 201 }); }
+    if (url.startsWith('https://fcm.googleapis.com/fcm/send/')) { sent.push(url); return new Response(null, { status: 201 }); }
     return orig(input as any, init);
   }) as typeof fetch;
   try {
@@ -113,11 +114,11 @@ it('Push bei neuer Essensabfrage: sofort, wenn offen; mit „offen ab“ in der 
   const pz = (await call(C + 'identify', { name: 'Paul', pin: '4826' })).data.token;
   const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
   const keys = { p256dh: toB64u(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer), auth: toB64u(crypto.getRandomValues(new Uint8Array(16))) };
-  await call(C + 'push/subscribe', { endpoint: 'https://push.example/essen', keys }, pz);
+  await call(C + 'push/subscribe', { endpoint: 'https://fcm.googleapis.com/fcm/send/essen', keys }, pz);
   const sent: string[] = [], orig = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : (input as Request).url;
-    if (url.startsWith('https://push.example/')) { sent.push(url); return new Response(null, { status: 201 }); }
+    if (url.startsWith('https://fcm.googleapis.com/fcm/send/')) { sent.push(url); return new Response(null, { status: 201 }); }
     return orig(input as any, init);
   }) as typeof fetch;
   try {
@@ -131,7 +132,7 @@ it('Push bei neuer Essensabfrage: sofort, wenn offen; mit „offen ab“ in der 
     // sofort offen: Nachricht
     const r = await call(C + 'orga/mealpolls', { title: 'Mittag am letzten Tag', active: true, openFrom: '', diets: [], slots: [{ ...slot, meal: 'abend' }] }, undefined, admin);
     for (let i = 0; i < 4 && !sent.length; i++) { await runDurableObjectAlarm(stub); await new Promise(res => setTimeout(res, 200)); }
-    expect(sent).toEqual(['https://push.example/essen']);
+    expect(sent).toEqual(['https://fcm.googleapis.com/fcm/send/essen']);
     // nur Bearbeiten (war schon aktiv): keine zweite Nachricht
     await call(C + 'orga/mealpolls', { id: r.data.id, title: 'Mittag am letzten Tag', active: true, openFrom: '', diets: ['veg'], slots: [{ ...slot, meal: 'abend' }] }, undefined, admin);
     await runDurableObjectAlarm(stub); await new Promise(res => setTimeout(res, 200));

@@ -15,7 +15,7 @@ it('Weitere Admins: einladen, annehmen, anmelden mit Benutzername, Rechte, neuer
   const setup = await call('setup', { setupCode: 'test-einrichtungscode', instanceName: 'Mehrere', username: 'Flo', password: 'haupt-passwort-1', con });
   expect(setup.data.username).toBe('flo');
   const owner = setup.data.token;
-  expect((await call('admin/me', undefined, owner)).data).toEqual({ admin: true, id: 1, username: 'flo', owner: true });
+  expect((await call('admin/me', undefined, owner)).data).toEqual({ admin: true, id: 1, username: 'flo', owner: true, currencyLocked: false });
   // ohne Benutzernamen geht es, solange es nur einen Admin gibt
   expect((await call('admin/login', { password: 'haupt-passwort-1' })).data.username).toBe('flo');
 
@@ -25,7 +25,7 @@ it('Weitere Admins: einladen, annehmen, anmelden mit Benutzername, Rechte, neuer
   expect(inv.status).toBe(200);
   expect((await call('admin/admins/add', { username: 'kim' }, owner)).status).toBe(409);
   // noch nicht angenommen: Anmeldung unmöglich, ohne Benutzername weiter nur der Haupt-Admin
-  expect((await call('admin/login', { username: 'kim', password: '' })).status).toBe(403);
+  for (const [password, status] of [['', 400], ['egal-egal-egal', 403]] as const) { const r = await call('admin/login', { username: 'kim', password }); expect(r.status).toBe(status); expect(r.data.token).toBeUndefined(); } // noch kein Passwort: kein Weg hinein
   expect((await call('admin/login', { password: 'haupt-passwort-1' })).status).toBe(200);
   expect((await call('admin/invite/check', { token: inv.data.token })).data.username).toBe('kim');
   expect((await call('admin/invite/check', { token: 'x'.repeat(43) })).status).toBe(404);
@@ -105,4 +105,15 @@ it('GitHub-Projekt der Instanz: Adresse oder name/projekt, nur für Admins', asy
   expect((await call('admin/github', { repo: '-' }, t)).data.repo).toBe('-');
   expect((await call('admin/github', undefined, t)).data.repo).toBe('-');
   expect((await call('admin/github', { repo: '' }, t)).data.repo).toBe('');
+});
+
+it('„Zuletzt aktiv“: zählt jeden Besuch mit angemeldetem Gerät, nicht nur die Anmeldung', async () => {
+  const t = (await call('admin/login', { username: 'florian', password: 'haupt-passwort-2' })).data.token, alt = Date.now() - 9 * 864e5;
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('sitzung-von-lea-0123456789')))].map(b => b.toString(16).padStart(2, '0')).join('');
+  await DB().prepare("INSERT INTO admins (id, username, pw_hash, created_ms, last_login_ms, last_active_ms) VALUES (77, 'lea', 'x', ?1, ?1, ?1)").bind(alt).run();
+  const lea = async () => (await call('admin/admins', undefined, t)).data.admins.find((a: any) => a.username === 'lea').lastActiveMs;
+  expect(await lea()).toBe(alt);
+  await DB().prepare("INSERT INTO sessions (token_hash, kind, expires_ms, created_ms, admin_id) VALUES (?, 'admin', ?, ?, 77)").bind(hash, Date.now() + 864e5, alt).run();
+  expect((await call('admin/me', undefined, 'sitzung-von-lea-0123456789')).data.admin).toBe(true); // angemeldet geblieben, nur vorbeigeschaut
+  expect(await lea()).toBeGreaterThan(Date.now() - 60e3);
 });

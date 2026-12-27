@@ -1,6 +1,7 @@
 import type { Env } from '../../env';
-import { modulesOf } from '../../modulkatalog';
+import { modulesOf, paidOkSql } from '../../modulkatalog';
 import { ApiError, json, readBody } from '../../http';
+import { onceId } from '../../folge';
 import { sha256Hex } from '../../crypto';
 import { type ConRow, type PersonRow, bump, logStmt, personOf, range, requireOrga, settingsOf } from '../../con';
 import { gameKey, line, multiline, personName, nickname as nickInput } from '../../rules';
@@ -24,9 +25,9 @@ export async function broughtGames(_req: Request, env: Env, con: ConRow) {
     .map(w => ({ title: w.title, key: w.title_key, personId: w.person_id, name: w.name, nickname: w.nickname, createdMs: w.created_ms }));
   const { results: hot } = await env.DB.prepare('SELECT title_key, COUNT(*) AS n FROM game_interest WHERE con_id = ? GROUP BY title_key').bind(con.id).all<{ title_key: string; n: number }>();
   const { results } = await env.DB.prepare(
-    `SELECT g.id, g.title, g.lendable, g.note, g.created_ms, p.id AS person_id, p.name, p.nickname FROM brought_games g JOIN people p ON p.id = g.person_id
-     WHERE g.con_id = ? ORDER BY g.title_key, p.name_key`).bind(con.id).all<{ id: string; title: string; lendable: number; note: string; created_ms: number; person_id: string; name: string; nickname: string }>();
-  return json({ games: results.map(g => ({ id: g.id, title: g.title, lendable: !!g.lendable, note: g.note, personId: g.person_id, name: g.name, nickname: g.nickname, createdMs: g.created_ms })),
+    `SELECT g.id, g.title, g.title_key, g.lendable, g.note, g.created_ms, p.id AS person_id, p.name, p.nickname FROM brought_games g JOIN people p ON p.id = g.person_id
+     WHERE g.con_id = ? ORDER BY g.title_key, p.name_key`).bind(con.id).all<{ id: string; title: string; title_key: string; lendable: number; note: string; created_ms: number; person_id: string; name: string; nickname: string }>();
+  return json({ games: results.map(g => ({ id: g.id, title: g.title, key: g.title_key, lendable: !!g.lendable, note: g.note, personId: g.person_id, name: g.name, nickname: g.nickname, createdMs: g.created_ms })),
     interest: Object.fromEntries(hot.map(h => [h.title_key, h.n])), wishes });
 }
 
@@ -36,7 +37,7 @@ export async function broughtGames(_req: Request, env: Env, con: ConRow) {
 async function interestRight(env: Env, con: ConRow, personId: string): Promise<{ ok: boolean; why: string }> {
   const any = await env.DB.prepare('SELECT 1 AS ok FROM registrations WHERE con_id = ? LIMIT 1').bind(con.id).first();
   if (!any) return { ok: true, why: '' };
-  const r = await env.DB.prepare(`SELECT g.status, (g.paid_ms IS NOT NULL OR COALESCE(g.amount_override, g.amount) = 0) AS paid
+  const r = await env.DB.prepare(`SELECT g.status, ${paidOkSql('g.')} AS paid
      FROM registrants p JOIN registrations g ON g.id = p.registration_id WHERE p.person_id = ? AND p.con_id = ?
      ORDER BY (g.status = 'confirmed') DESC, paid DESC LIMIT 1`).bind(personId, con.id).first<{ status: string; paid: number }>();
   if (!r) return { ok: false, why: 'Interesse zeigen können alle, die zur Con angemeldet sind und bezahlt haben. Verknüpfe dazu deine Anmeldung mit der Pinnwand: „Meine Anmeldung“ › „Auf die Pinnwand“.' };
@@ -108,16 +109,20 @@ export async function addBroughtGame(req: Request, env: Env, con: ConRow) {
   const p = (await personOf(req, env, con))!;
   const b = await readBody(req);
   const title = line(b.title, 100, 'den Namen des Spiels'), note = line(b.note, 120, 'eine Notiz', false);
-  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM brought_games WHERE con_id = ? AND person_id = ?').bind(con.id, p.id).first<{ n: number }>();
+  const id = await onceId(b.once, con.id, p.id, 'spiel'); // derselbe Vorgang noch einmal: nichts doppelt, kein Fehler
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM brought_games WHERE con_id = ? AND person_id = ? AND id != ?').bind(con.id, p.id, id).first<{ n: number }>();
   if ((n?.n || 0) >= 60) fail(409, 'Du hast schon 60 Spiele eingetragen.');
   try {
     await env.DB.batch([
       env.DB.prepare('INSERT INTO brought_games (id, con_id, person_id, title, title_key, lendable, note, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(crypto.randomUUID(), con.id, p.id, title, gameKey(title), b.lendable === true ? 1 : 0, note, Date.now()),
+        .bind(id, con.id, p.id, title, gameKey(title), b.lendable === true ? 1 : 0, note, Date.now()),
       bump(env, con.id),
     ]);
-  } catch (e) { if (/UNIQUE/i.test(String((e as Error)?.message))) fail(409, '„' + title + '“ hast du schon eingetragen.'); throw e; }
-  await wishFulfilled(env, con, gameKey(title), title, p);
+  } catch (e) {
+    if (!/UNIQUE/i.test(String((e as Error)?.message))) throw e;
+    if (!b.once || !(await env.DB.prepare('SELECT 1 AS ok FROM brought_games WHERE id = ? AND con_id = ? AND person_id = ?').bind(id, con.id, p.id).first())) fail(409, '„' + title + '“ hast du schon eingetragen.');
+  }
+  await wishFulfilled(env, con, gameKey(title), title, p).catch(e => console.error('Wunsch erfüllt', e)); // i18n-ok: Konsole; eingetragen ist das Spiel schon
   return json({ ok: true }, 201);
 }
 

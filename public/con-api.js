@@ -15,10 +15,11 @@ window.createConBackend = function (slug, opts) {
   try {
     const KEY_HANDOFF = 'cv.' + slug + '.handoff', h = JSON.parse(ls.get(KEY_HANDOFF) || '[]');
     if (Array.isArray(h) && h.length) {
-      for (const x of h) if (x && x.token && x.person) keep(x.token, x.person);
+      for (const x of h) if (x && x.token && x.person) keep(x.token, x.person, x.person.account ? { account: true } : undefined); // mit Konto: ohne PIN
       ls.set(KEY_HANDOFF, null); ls.set(KEY_PEOPLE, JSON.stringify(people));
     }
   } catch { /* kaputte Übergabe ignorieren */ }
+  const KEY_MEALS = 'cv.' + slug + '.essenWeg', mealHiddenIds = () => { try { const a = JSON.parse(ls.get(KEY_MEALS) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
   let orgaToken = ls.get(KEY_ORGA) || '';
   const adminToken = () => ls.get('cv.adminToken') || '';
   const orgaAuth = () => orgaToken || adminToken();
@@ -27,7 +28,7 @@ window.createConBackend = function (slug, opts) {
   const mod = id => !(last && last.con && last.con.modules && last.con.modules[id] === false);
   /** Favoriten geändert (Stern, „Will ich spielen“, Wunsch): die Pinnwand lädt ihren Stand neu. */
   const favsChanged = () => { try { window.dispatchEvent(new CustomEvent('cv-favs')); } catch (_) { /* egal */ } };
-  let chatUnreadMap = {}, chatTotalMap = {}, mealDone = new Set(), mealDoneLoaded = false, mealReg = [];
+  let chatUnreadMap = {}, chatTotalMap = {}, mealBy = {}, mealDoneLoaded = false, mealReg = []; // mealBy: Personen-ID → {polls: Set beantworteter Abfragen, slots: [Mahlzeiten]}
   let lastRev = null, seenCache = null, marketUnread = 0, dmUnread = 0, pushed = false, lastFetch = 0, seenSig = null, msgStamp = null;
 
   /* ---------- HTTP ---------- */
@@ -43,8 +44,7 @@ window.createConBackend = function (slug, opts) {
     let res;
     try { res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
     catch { throw new Error('Keine Verbindung zum Server. Bitte gleich noch einmal versuchen.'); }
-    let data = {};
-    try { data = await res.json(); } catch { /* leer */ }
+    const data = await window.CV.json(res, o.quiet);
     if (res.status === 410 && data.archived) {
       // Archiviert: nur der Admin darf noch hinein. Lag ein Orga-Zugang vorn, mit dem Admin-Zugang noch einmal versuchen.
       if (bearer && adminToken() && bearer !== adminToken() && !o.retried) return req(method, path, body, { ...o, bearer: adminToken(), retried: true });
@@ -68,6 +68,22 @@ window.createConBackend = function (slug, opts) {
     return data;
   }
   const get = (p, o) => req('GET', p, undefined, o), post = (p, b, o) => req('POST', p, b || {}, o);
+  /* Neu anlegen (Tisch, Platz am Tisch, Spiel, Angebot) mit Vorgangsschlüssel: Gleicher Inhalt noch einmal abgeschickt heißt derselbe Vorgang, der Server legt dann nichts doppelt an.
+     Deshalb darf die App bei Überlast oder Abbruch selbst noch einmal senden. Nach Erfolg oder geändertem Inhalt gilt ein neuer Schlüssel. */
+  const pending = new Map(), pause = ms => new Promise(r => setTimeout(r, ms));
+  const newKey = () => { try { return crypto.randomUUID(); } catch (_) { return Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join(''); } }; // ohne https fehlt randomUUID
+  async function postOnce(path, body, o) {
+    const what = JSON.stringify([path, body, o && o.person]); if (!pending.has(what)) pending.set(what, newKey());
+    for (let round = 0; ; round++) {
+      try { const r = await post(path, { ...body, once: pending.get(what) }, { ...o, quiet: true }); pending.delete(what); return r; }
+      catch (e) {
+        if (e.status && e.status < 500) { pending.delete(what); throw e; } // abgelehnt (belegt, falsche Angabe …): nichts gespeichert
+        if (round >= 2 || (e.data && e.data.limit) || navigator.onLine === false) throw e;
+        if (opts.onRetry) opts.onRetry(!!(e.data && e.data.busy));
+        await pause((1 + 2 * round) * 1000 + Math.random() * 1500); // versetzt, damit nicht alle zugleich wiederkommen
+      }
+    }
+  }
   /** Archivierte Con (nur noch für Admins): statt der Pinnwand nur ein Hinweis – einmal, ohne Live-Verbindung. */
   let archivedShown = false;
   function showArchived() { showGone('Diese Con ist vorbei', 'Ihre Daten sind nicht mehr einsehbar. Danke fürs Mitspielen!', '🗄️'); }
@@ -82,6 +98,7 @@ window.createConBackend = function (slug, opts) {
     const p = document.createElement('p'); p.textContent = text; p.setAttribute('style', 'margin:0;color:var(--muted,#666)');
     const a = document.createElement('a'); a.href = '/'; a.textContent = 'Zur Startseite'; a.className = 'btn btn-primary'; a.setAttribute('style', 'justify-self:center');
     box.append(big, h, p, a);
+    document.body.classList.remove('pending', 'gated'); // sonst bliebe „Zugang wird geprüft …“ stehen
     document.body.replaceChildren(box);
   }
   const viewerTokens = () => Object.values(people).map(p => p.token).filter(Boolean).slice(0, 5).join(',');
@@ -92,7 +109,7 @@ window.createConBackend = function (slug, opts) {
   /** Token für einen Namen: schon auf diesem Gerät, sonst anmelden bzw. neu eintragen (Name + PIN [+ Nickname]). */
   // Vor- und Nachname zu einem Pinnwand-Namen („Anna Al.“), solange die Person noch nicht auf diesem Gerät ist
   const fullOf = {};
-  function keep(token, p, extra) { people[nameKey(p.name)] = { token, id: p.id, name: p.name, nickname: p.nickname || '', firstName: p.firstName || '', lastName: p.lastName || '', ...(extra || {}) }; }
+  function keep(token, p, extra) { people[nameKey(p.name)] = { token, id: p.id, name: p.name, nickname: p.nickname || '', firstName: p.firstName || '', lastName: p.lastName || '', hasPin: p.hasPin, ...(extra || {}) }; }
   async function tokenFor(name, pin, nickname, claim) {
     const k = nameKey(name);
     if (people[k] && !claim) return people[k].token;
@@ -102,6 +119,8 @@ window.createConBackend = function (slug, opts) {
     savePeople();
     return r.token;
   }
+  /** Eigene Person zu ihrer Anmeldung – der Server darf sie anders nennen als eingetippt („Anna Al.“ statt „Anna Alb.“). */
+  const byToken = tok => Object.values(people).find(p => p.token === tok);
   /** Welche eigene Person sitzt an diesem Tisch (oder steht auf der Warteliste)? */
   function seatedToken(tableId, kind) {
     const t = last && last.tables.find(x => x.id === tableId), ids = myIds();
@@ -121,7 +140,7 @@ window.createConBackend = function (slug, opts) {
     const r = await post('me', { tokens: list.map(p => p.token) }, { bearer: '' });
     const ok = new Set(r.people.map(x => x.index));
     people = {};
-    list.forEach((p, i) => { if (ok.has(i)) { const fresh = r.people.find(x => x.index === i).person; people[nameKey(fresh.name)] = { ...p, name: fresh.name, nickname: fresh.nickname, id: fresh.id, firstName: fresh.firstName || '', lastName: fresh.lastName || '' }; } });
+    list.forEach((p, i) => { if (ok.has(i)) { const fresh = r.people.find(x => x.index === i).person; people[nameKey(fresh.name)] = { ...p, name: fresh.name, nickname: fresh.nickname, id: fresh.id, firstName: fresh.firstName || '', lastName: fresh.lastName || '', hasPin: fresh.hasPin }; } });
     savePeople();
   }
   let meSynced = 0;
@@ -140,7 +159,8 @@ window.createConBackend = function (slug, opts) {
     }
     const person = p => ({ id: manage ? p.id : null, personId: p.personId, name: p.name, nick: p.nickname, kommentar: p.comment, me: ids.has(p.personId), manuell: p.manual, vomErsteller: p.viaHost });
     return {
-      id: t.id, tag: t.day, spiel: t.game, raum: t.room, tisch: t.spot || '', extra: t.extra || '', extra2: t.extra2 || '', extra3: t.extra3 || '', level: t.level || '', erklaert: !!t.explains, uhrzeit: t.clock, startMs: t.startMs, dauerMin: t.durationMin, endMs: t.endMs, dauer: !!t.multiDay, bisTag: t.untilDay || '', bisUhrzeit: t.untilClock || '',
+      id: t.id, tag: t.day, spiel: t.game, raum: t.room, tisch: t.spot || '', extra: t.extra || '', extra2: t.extra2 || '', extra3: t.extra3 || '', level: t.level || '', erklaert: !!t.explains || !!t.explainer, erklaertSelbst: !!t.explains, erklaererNoetig: !!t.wantsExplainer, erklaererFehlt: !!t.needsExplainer,
+      erklaerer: t.explainer ? { personId: t.explainer.id, name: t.explainer.name, nick: t.explainer.nickname, me: ids.has(t.explainer.id) } : null, uhrzeit: t.clock, startMs: t.startMs, dauerMin: t.durationMin, endMs: t.endMs, dauer: !!t.multiDay, bisTag: t.untilDay || '', bisUhrzeit: t.untilClock || '',
       maxSpieler: t.maxPlayers, ersteller: t.host ? t.host.name : '', erstellerNick: t.host ? t.host.nickname : '', hostId: t.host ? t.host.id : null, hostManual: !t.host || !!t.host.manual, mitleitung: t.coLead,
       beschreibung: t.description, status: STATUS[t.status] || t.status, anzahl: t.players.length,
       teilnehmer: t.players.map(person), warteliste: t.waitlist.map(person), owner: manage, own,
@@ -148,41 +168,50 @@ window.createConBackend = function (slug, opts) {
       aktivitaeten: (t.activity || []).map(a => ({ atMs: a.atMs, action: a.action, name: a.person, actor: a.actor })),
     };
   }
+  let turboUntil = 0;
+  // Restdauer statt Server-Uhrzeit: bei abweichender Geräteuhr ebenfalls befristet.
+  const applyTurbo = b => { turboUntil = b.turboMs > 0 ? Date.now() + Math.min(b.turboMs, 14 * 86400000) : 0; };
+  const turbo = () => turboUntil > Date.now();
   async function loadBoard(force) {
     if (Date.now() - meSynced > 1800e3) { meSynced = Date.now(); try { await syncMe(); } catch { /* später */ } }
     // Die Live-Verbindung hat die Pinnwand schon mitgeschickt → kein Abruf nötig.
     if (!force && pushed && last) { pushed = false; return last; }
     // Mehrere Abrufe kurz hintereinander (Start, Wiederverbinden, Sichtbarwerden) zu einem zusammenfassen.
-    if (!force && last && Date.now() - lastFetch < 1500) return last;
+    if (!force && last && Date.now() - lastFetch < (turbo() ? 300 : 1500)) return last;
     if (!force && inflight) return inflight; // gleichzeitige Abrufe teilen sich einen
     lastFetch = Date.now();
     const p = (async () => {
       const r = await get('board' + (!force && lastRev != null ? '?rev=' + lastRev : ''));
-      if (!r.unchanged) { last = r; lastRev = r.rev; }
+      applyTurbo(r);
+      if (!r.unchanged && (lastRev == null || r.rev >= lastRev)) { last = r; lastRev = r.rev; }
+      connectLive();
       return last;
     })();
     if (!force) inflight = p;
-    try { return await p; } finally { if (inflight === p) inflight = null; }
+    try { return await p; } catch (e) { lastFetch = 0; throw e; } finally { if (inflight === p) inflight = null; } // gescheitert: Der nächste Versuch fragt wirklich nach, statt den alten Stand als neu auszugeben
   }
   let inflight = null;
   let orgaOk = false;
   const tablesOf = b => b.tables.filter(t => !isArchived(t)).map(t => oldTable(t, orgaOk));
-  async function writeThen(fn) { const result = await fn(); const b = await loadBoard(true); return { result, tables: tablesOf(b), mittag: null }; }
+  /** Erst speichern, dann den neuen Stand laden. Scheitert nur das Laden, ist trotzdem gespeichert: kein Fehler, die Pinnwand lädt selbst nach. */
+  async function writeThen(fn) { const result = await fn(); let b; try { b = await loadBoard(true); } catch (_) { return { result, mittag: null }; } return { result, tables: tablesOf(b), mittag: null }; }
   const DAY_WD = window.CV?.lang === 'en' ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] : ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 
   /* ---------- Schreibende Aktionen (wie writeAndList früher) ---------- */
   const W = {
-    async joinTable(id, name, kommentar, _auth, pin, nickname) { const tok = await tokenFor(name, pin, nickname); return post('tables/' + id + '/join', { comment: kommentar }, { person: tok }); },
-    async joinWaitlist(id, name, kommentar, _auth, pin, nickname) { const tok = await tokenFor(name, pin, nickname); const r = await post('tables/' + id + '/wait', { comment: kommentar }, { person: tok }); return { ok: true, platz: r.position }; },
+    async joinTable(id, name, kommentar, _auth, pin, nickname) { const tok = await tokenFor(name, pin, nickname); return postOnce('tables/' + id + '/join', { comment: kommentar }, { person: tok }); },
+    async joinWaitlist(id, name, kommentar, _auth, pin, nickname) { const tok = await tokenFor(name, pin, nickname); const r = await postOnce('tables/' + id + '/wait', { comment: kommentar }, { person: tok }); return { ok: true, platz: r.position }; },
+    async explainRules(id, name, _k, _auth, pin, nickname) { const tok = await tokenFor(name, pin, nickname); return post('tables/' + id + '/explain', { on: true }, { person: tok }); },
+    stopExplaining(id, personId) { const mine = Object.values(people).find(p => p.id === personId); return post('tables/' + id + '/explain', { on: false }, { person: mine ? mine.token : hostToken(id) }); },
     leaveTable(id, name) { const named = typeof name === 'string' && people[nameKey(name)]; const tok = named ? named.token : seatedToken(id, 'player'); if (!tok) throw new Error('Keine eigene Anmeldung gefunden.'); return post('tables/' + id + '/leave', {}, { person: tok }); },
     leaveWaitlist(id) { const tok = seatedToken(id, 'wait'); if (!tok) throw new Error('Du stehst hier nicht auf der Warteliste.'); return post('tables/' + id + '/unwait', {}, { person: tok }); },
     updateMyComment(id, kommentar) { const tok = seatedToken(id); if (!tok) throw new Error('Du bist bei dieser Partie nicht angemeldet.'); return post('tables/' + id + '/comment', { comment: kommentar }, { person: tok }); },
     async createTable(d) {
       const tok = await tokenFor(d.ersteller, d.pin, d.nickname);
-      return post('tables', { day: d.tag, clock: d.uhrzeit, durationMin: d.dauerMin, multiDay: !!d.dauer, untilDay: d.bisTag || undefined, untilClock: d.bisUhrzeit || undefined, game: d.spiel, room: d.raum, spot: d.tisch, extra: d.extra, extra2: d.extra2, extra3: d.extra3, level: d.level, explains: d.erklaert, maxPlayers: d.maxSpieler,
+      return postOnce('tables', { day: d.tag, clock: d.uhrzeit, durationMin: d.dauerMin, multiDay: !!d.dauer, untilDay: d.bisTag || undefined, untilClock: d.bisUhrzeit || undefined, game: d.spiel, room: d.raum, spot: d.tisch, extra: d.extra, extra2: d.extra2, extra3: d.extra3, level: d.level, explains: d.erklaert, needExplainer: d.erklaererNoetig, maxPlayers: d.maxSpieler,
         description: d.beschreibung, coLead: d.mitleitung, hostPlays: !!d.mitspielen, comment: d.kommentar, copyFrom: d.copyFrom || undefined }, { person: tok });
     },
-    editTable(id, d) { return post('tables/' + id + '/edit', { day: d.tag, clock: d.uhrzeit, durationMin: d.dauerMin, multiDay: !!d.dauer, untilDay: d.bisTag || undefined, untilClock: d.bisUhrzeit || undefined, game: d.spiel, room: d.raum, spot: d.tisch, extra: d.extra, extra2: d.extra2, extra3: d.extra3, level: d.level, explains: d.erklaert, maxPlayers: d.maxSpieler, description: d.beschreibung, coLead: d.mitleitung }, { person: hostToken(id) }); },
+    editTable(id, d) { return post('tables/' + id + '/edit', { day: d.tag, clock: d.uhrzeit, durationMin: d.dauerMin, multiDay: !!d.dauer, untilDay: d.bisTag || undefined, untilClock: d.bisUhrzeit || undefined, game: d.spiel, room: d.raum, spot: d.tisch, extra: d.extra, extra2: d.extra2, extra3: d.extra3, level: d.level, explains: d.erklaert, needExplainer: d.erklaererNoetig, maxPlayers: d.maxSpieler, description: d.beschreibung, coLead: d.mitleitung }, { person: hostToken(id) }); },
     setTableStatus(id, action) { return post('tables/' + id + '/status', { status: { offen: 'open', geschlossen: 'closed', geloescht: 'deleted' }[action] || action }, { person: hostToken(id) }); },
     addParticipant(id, name, kommentar, _auth, same) { const full = !same && fullOf[nameKey(name)]; return post('tables/' + id + '/add', { ...(full || { name }), comment: kommentar, same: same === true }, { person: hostToken(id) }); },
     removeParticipant(id, seatId) { return post('tables/' + id + '/remove', { seatId }, { person: hostToken(id) }); },
@@ -192,27 +221,27 @@ window.createConBackend = function (slug, opts) {
 
   /* ---------- Live-Verbindung: Server meldet jede Änderung sofort ---------- */
   let ws = null, wsOk = false, wsHellos = 0, backoff = 1000, onLive = null, onInbox = null, pingTimer = null;
-  /** Dem Server sagen, welche Personen auf diesem Gerät angemeldet sind (für Nachrichten-Hinweise). */
-  function registerPersons() { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ persons: Object.values(people).map(p => p.id) })); } catch { /* egal */ } }
+  /** Live-Verbindung anmelden: Zugang (geschlossene Pinnwand) und Nachrichten-Hinweise. Die Schlüssel gehen über die Verbindung, nie in die Adresse. */
+  function registerPersons() { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ auth: { persons: Object.values(people).map(p => p.token).filter(Boolean).slice(0, 10), orga: orgaAuth() || undefined } })); } catch { /* egal */ } }
   async function checkInbox() { try { await api.inbox(); await api.dmInbox(); await api.chatUnread(); onInbox(); } catch { /* egal */ } }
   function connectLive() {
     if (!onLive || (ws && ws.readyState <= 1) || document.visibilityState === 'hidden') return;
-    if (last && last.con && last.con.status === 'archived') return; // archiviert: nichts ändert sich mehr
-    // Geschlossene Pinnwand: Live nur mit Anmeldung bzw. Orga-/Admin-Zugang (ein WebSocket kann keine Kopfzeilen schicken)
-    const v = viewerTokens(), o = orgaAuth();
-    try { ws = new WebSocket(location.origin.replace(/^http/, 'ws') + API + 'live?rev=' + (lastRev ?? 0) + (v ? '&v=' + encodeURIComponent(v) : '') + (o ? '&o=' + encodeURIComponent(o) : '')); } catch { return; }
+    if (!last || !last.con) return; // erst die Pinnwand laden (loadBoard verbindet danach): Bei einem Entwurf oder ohne Zugang gibt es keine Live-Verbindung
+    if (last.con.status !== 'active') return; // archiviert: nichts ändert sich mehr; Entwurf: die Orga fragt öfter nach (pollMs)
+    try { ws = new WebSocket(location.origin.replace(/^http/, 'ws') + API + 'live'); } catch { return; }
     ws.onopen = () => { wsOk = true; backoff = 1000; registerPersons(); clearInterval(pingTimer); pingTimer = setInterval(() => { try { ws && ws.readyState === 1 && ws.send('ping'); } catch { /* egal */ } }, 240e3); };
     ws.onmessage = e => {
       if (e.data === 'pong') return;
       let m; try { m = JSON.parse(e.data); } catch { return; }
-      if (m.hello) { if (wsHellos++ > 0) { onLive(); if (onInbox) checkInbox(); } return; } // nach Wiederverbinden nachsehen, was verpasst wurde
+      if (m.hello) { const again = wsHellos++ > 0; if (again || m.rev > lastRev) onLive(); if (again && onInbox) checkInbox(); return; } // nachsehen, was seit dem Abruf oder ohne Verbindung verpasst wurde
       if (m.inbox) { if (onInbox) checkInbox(); return; }
-      if (m.board && typeof m.rev === 'number' && (lastRev == null || m.rev >= lastRev)) { last = m.board; lastRev = m.rev; pushed = true; onLive(); return; }
+      if (m.board && typeof m.rev === 'number' && (lastRev == null || m.rev >= lastRev)) { applyTurbo(m.board); last = m.board; lastRev = m.rev; pushed = true; onLive(); return; }
       if (typeof m.rev === 'number' && m.rev !== lastRev) onLive();
     };
     ws.onclose = e => {
       wsOk = false; ws = null; clearInterval(pingTimer);
       if (e && e.code === 4001) onLive(); // Zugang wird neu geprüft (z. B. Anmeldung storniert): Pinnwand neu laden – ohne Zugang kommt die Zugangsseite
+      if (e && e.code === 4003) backoff = 60e3; // noch kein Zugang zur geschlossenen Pinnwand
       setTimeout(connectLive, backoff); backoff = Math.min(backoff * 2, 60e3);
     };
     ws.onerror = () => { /* onclose folgt */ };
@@ -222,6 +251,7 @@ window.createConBackend = function (slug, opts) {
   const api = {
     startLive(cb, inboxCb) { onLive = cb; onInbox = inboxCb || null; connectLive(); },
     liveOk: () => wsOk,
+    pollMs: () => last && last.con && last.con.status === 'draft' ? 15000 : wsOk ? (turbo() ? 60000 : 300000) : (turbo() ? 10000 : 60000),
     /* Lesen */
     getAppUrl: async () => location.origin + '/c/' + slug,
     async getEventInfo() {
@@ -229,8 +259,8 @@ window.createConBackend = function (slug, opts) {
       return {
         fromMs: c.fromMs, toMs: c.toMs, overMs: c.overMs, now: Date.now(), url: location.origin + '/c/' + slug,
         rooms: b.rooms, spots: b.spots || [], days: c.days.map(d => ({ key: d.date, date: d.date, wd: DAY_WD[d.wd] })),
-        startMs: c.startMs, endMs: c.endMs, tablesFromMs: c.tablesFromMs, nurCon: c.signupOnlyDuring, boardClosed: !!c.boardClosed,
-        look: { name: c.name, untertitel: c.subtitle, logoUrl: c.logoUrl, faviconUrl: c.faviconUrl, theme: c.theme, felder: c.tableFields, quick: c.quickPicks }, infos: b.infos, status: c.status,
+        timeZone: c.timeZone, startMs: c.startMs, endMs: c.endMs, tablesFromMs: c.tablesFromMs, nurCon: c.signupOnlyDuring, boardClosed: !!c.boardClosed,
+        look: { name: c.name, untertitel: c.subtitle, logoUrl: c.logoUrl, faviconUrl: c.faviconUrl, theme: c.theme, felder: c.modules && c.modules.raeume === false ? { ...c.tableFields, room: false, spot: false, roomPlan: false } : c.tableFields, quick: c.quickPicks } /* Modul „Räume & Tische“ aus: ohne Raum, Tisch und Raumübersicht */, infos: b.infos, status: c.status,
       };
     },
     async getBoard() {
@@ -238,7 +268,8 @@ window.createConBackend = function (slug, opts) {
       // „gelesen bis“ nur nachfragen, wenn sich etwas geändert hat (spart einen Aufruf je Abfrage)
       // „Gelesen bis“ nur, wenn sich die Mitteilungen geändert haben; Postfach nur, wenn es neue Nachrichten gibt.
       const sig = (b.infos.meldungen || []).map(m => m.id).join(',');
-      if (seenCache == null || sig !== seenSig) { seenSig = sig; try { seenCache = (await post('seen', { device: opts.device() }, { bearer: '' })).seenAt; } catch { /* egal */ } }
+      if (b.con.status === 'active' && (seenCache == null || sig !== seenSig)) { // Entwurf und Archiv: dort antwortet der Server darauf nicht
+        seenSig = sig; try { seenCache = (await post('seen', { device: opts.device() }, { bearer: '' })).seenAt; } catch { /* egal */ } }
       // Postfach einmal beim Start; danach meldet die Live-Verbindung neue Nachrichten nur dem Empfänger.
       if (Object.keys(people).length && msgStamp == null) { msgStamp = 1; try { await api.inbox(); await api.dmInbox(); await api.chatUnread(); await api.loadMealDone(); } catch { /* egal */ } }
       return { tables: tablesOf(b), infos: b.infos, seenAt: seenCache || 0, mittag: null };
@@ -255,15 +286,16 @@ window.createConBackend = function (slug, opts) {
     },
 
     /* Personen / PIN */
-    async recoverByPin(name, pin) { await tokenFor(name, pin, undefined, false); const p = people[nameKey(name)]; return { token: opts.device(), name: p.name }; },
+    async recoverByPin(name, pin) { const p = byToken(await tokenFor(name, pin, undefined, false)); return { token: opts.device(), name: p.name }; },
     async claimManualEntries(name, pin) {
-      await tokenFor(name, pin, undefined, true);
-      const p = people[nameKey(name)], b = await loadBoard(true);
+      const p = byToken(await tokenFor(name, pin, undefined, true)), b = await loadBoard(true);
       const count = b.tables.reduce((n, t) => n + t.players.concat(t.waitlist).filter(s => s.personId === p.id).length, 0);
       return { ok: true, name: p.name, count };
     },
-    async changePin(name, pin) { const p = people[nameKey(name)]; if (!p) throw new Error('Diese PIN kannst du nur auf deinem eigenen Gerät ändern.'); await post('me/pin', { pin }, { person: p.token }); return { ok: true, name: p.name }; },
-    async myPinNames(names) { return names.filter(n => people[nameKey(n)]); },
+    async changePin(name, pin) { const p = people[nameKey(name)]; if (!p) throw new Error('Diese PIN kannst du nur auf deinem eigenen Gerät ändern.'); await post('me/pin', { pin }, { person: p.token }); p.hasPin = true; savePeople(); return { ok: true, name: p.name }; },
+    async myPinNames(names) { return names.filter(n => { const p = people[nameKey(n)]; return p && p.hasPin !== false; }); },
+    /** Meldet sich diese Person mit PIN an? Mit Konto (Benutzername + Passwort) nicht, der Demo-Admin auch nicht. */
+    usesPin: n => { const p = people[nameKey(n)]; return !!p && !p.account && !p.demo; },
     pinNameForToken: async () => null,
     knowsName: n => !!people[nameKey(n)],
     /** Namensregel dieser Con: 'voll' (Vor- + Nachname → „Anna Al.“), 'nick' (nur Nicknamen) oder 'frei' (früher). */
@@ -272,11 +304,12 @@ window.createConBackend = function (slug, opts) {
     async resolveName(firstName, lastName) {
       const mine = Object.values(people).find(p => p.firstName && nameKey(p.firstName) === nameKey(firstName) && nameKey(p.lastName) === nameKey(lastName));
       if (mine) return mine.name;
-      const r = await post('name', { firstName, lastName }, { bearer: '' });
+      // Mit der eigenen Anmeldung: Auf einer geschlossenen Pinnwand sieht der Server sonst nicht nach, wer schon dabei ist
+      const me = Object.values(people)[0], r = await post('name', { firstName, lastName }, me ? { person: me.token } : {});
       fullOf[nameKey(r.name)] = { firstName, lastName };
       return r.name;
     },
-    async ensurePerson(name, pin, nickname) { await tokenFor(name, pin, nickname); return people[nameKey(name)]; },
+    async ensurePerson(name, pin, nickname) { return byToken(await tokenFor(name, pin, nickname)); },
     /** Personen dieser Con (zum Auswählen beim Mitspieler-Eintragen). */
     async peopleList() { const p = Object.values(people)[0]; return get('people', p ? { person: p.token } : {}); },
     /** Eigene Personen auf diesem Gerät – die mit Konto zuerst (sie ist „man selbst“). */
@@ -293,7 +326,16 @@ window.createConBackend = function (slug, opts) {
     },
     async accountLogin(username, password, code) { return this.takeAccount(await post('konto/login', { username, password, code: code || undefined }, { bearer: '' })); },
     async accountSetupCheck(token) { return post('konto/einrichten/pruefen', { token }, { bearer: '' }); },
-    async accountSetup(token, password, username) { return this.takeAccount(await post('konto/einrichten', { token, password, username }, { bearer: '' })); },
+    /** Link aus der Mail: ohne Passwort anmelden (accountSetupCheck meldet mit direct, ob er das darf). */
+    async accountLink(token) { return this.takeAccount(await post('konto/link', { token }, { bearer: '', person: Object.values(people).filter(p => p.account && p.token).map(p => p.token).join(',') })); },
+    async accountSetup(token, password, username) {
+      const r = await post('konto/einrichten', { token, password, username }, { bearer: '' });
+      // Mit Zwei-Faktor meldet der Link nicht an: eine alte Anmeldung dieses Kontos auf dem Gerät gilt nicht mehr
+      if (r.need2fa && this.account() && this.account().username.toLowerCase() === String(r.username).toLowerCase()) this.clearAccountLocal();
+      return this.takeAccount(r);
+    },
+    /** Abgelaufener Link: einen neuen an die hinterlegte Adresse schicken lassen. */
+    async accountLinkAgain(token) { return post('konto/link/neu', { token }, { bearer: '' }); },
     async accountForgot(username) { return post('konto/vergessen', { username }, { bearer: '' }); },
     /** Gerät ist mit Konto angemeldet, aber für diese Con fehlt die Person: still dazuholen. Liefert notHere-Text oder null. */
     async accountSync() {
@@ -304,8 +346,12 @@ window.createConBackend = function (slug, opts) {
     },
     /** Eigenes Konto verwalten (/api/konto/…) */
     async accountApi(path, body) {
-      const a = this.account(), res = await fetch('/api/konto' + (path ? '/' + path : ''), { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', 'x-account': a ? a.token : '' }, body: body === undefined ? undefined : JSON.stringify(body) });
-      const d = await res.json().catch(() => ({}));
+      // x-person: die Anmeldungen dieses Geräts (auch anderer Cons) bleiben, wenn Passwort oder Zwei-Faktor alle anderen beenden
+      const all = [people];
+      try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^cv\..+\.people$/.test(k) && k !== KEY_PEOPLE) all.push(JSON.parse(localStorage.getItem(k) || '{}')); } } catch { /* dann nur diese Con */ }
+      const own = all.flatMap(m => Object.values(m || {})).filter(p => p && p.account && p.token).map(p => p.token).slice(0, 30).join(',');
+      const a = this.account(), res = await fetch('/api/konto' + (path ? '/' + path : ''), { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', 'x-account': a ? a.token : '', 'x-person': own }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const d = await window.CV.json(res);
       if (!res.ok) { if (res.status === 401) ls.set('cv.account', null); throw new Error(d.error || 'Fehler ' + res.status); }
       return d;
     },
@@ -332,7 +378,7 @@ window.createConBackend = function (slug, opts) {
     /** Admin der Instanz direkt auf der Pinnwand anmelden (gleiches Passwort wie auf der Startseite). */
     async adminLogin(password, code, username) {
       const res = await fetch('/api/admin/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: username || undefined, password, code: code || undefined }) });
-      const d = await res.json().catch(() => ({}));
+      const d = await window.CV.json(res);
       if (!res.ok) throw new Error(d.error || 'Anmeldung fehlgeschlagen.');
       if (d.need2fa) return 'need2fa'; // Zwei-Faktor: Code aus der Authenticator-App fehlt noch
       ls.set('cv.adminToken', d.token); ls.set('cv.adminUser', d.username || null); orgaOk = true; return d.recovered ? 'recovered' : true;
@@ -397,18 +443,23 @@ window.createConBackend = function (slug, opts) {
       const p = Object.values(people).find(x => x.id === hostId);
       return post('runde/einladen', { tableId, personIds }, p ? { person: p.token } : {});
     },
+    /** Wer zu diesem Tisch schon eingeladen ist (Personen-IDs). */
+    async invitedTo(tableId, hostId) {
+      const p = Object.values(people).find(x => x.id === hostId);
+      return (await get('runde/einladungen?tisch=' + encodeURIComponent(tableId), p ? { person: p.token } : {})).personIds;
+    },
     async setNotifyPrefs(prefs) {
       let ok = null, err = null;
       for (const p of Object.values(people)) { try { ok = await post('push/einstellungen', prefs, { person: p.token, bearer: '' }); } catch (e) { err = err || e; } }
       if (!ok) throw err || new Error('Bitte zuerst mit Name und PIN anmelden.');
       return ok;
     },
-    async addGame(name, title, lendable, note) { const p = people[nameKey(name)]; if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return post('games', { title, lendable, note }, { person: p.token }); },
+    async addGame(name, title, lendable, note) { const p = people[nameKey(name)]; if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return postOnce('games', { title, lendable, note }, { person: p.token }); },
     async updateGame(id, personId, title, lendable, note) { const p = Object.values(people).find(x => x.id === personId); return post('games/' + id + '/update', { title, lendable, note }, { person: p ? p.token : undefined }); },
     async deleteGame(id, personId) { const p = Object.values(people).find(x => x.id === personId); return post('games/' + id + '/delete', {}, { person: p ? p.token : undefined }); },
     /* Flohmarkt */
     async listMarket() { return get('market'); },
-    async addItem(name, x) { const p = people[nameKey(name)]; if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return post('market', x, { person: p.token }); },
+    async addItem(name, x) { const p = people[nameKey(name)]; if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return postOnce('market', x, { person: p.token }); },
     async updateItem(id, sellerId, x) { const p = Object.values(people).find(q => q.id === sellerId); return post('market/' + id + '/update', x, { person: p ? p.token : undefined }); },
     async deleteItem(id, sellerId) { const p = Object.values(people).find(q => q.id === sellerId); return post('market/' + id + '/delete', {}, { person: p ? p.token : undefined }); },
     async sendMarketMessage(id, personId, text, buyerId) { const p = Object.values(people).find(q => q.id === personId); if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return post('market/' + id + '/message', { text, buyerId }, { person: p.token, bearer: '' }); },
@@ -426,26 +477,37 @@ window.createConBackend = function (slug, opts) {
     marketUnread: () => marketUnread + dmUnread,
     /* Essensabfragen */
     mealPolls: () => (last && last.meals) || [],
+    /** Auf diesem Gerät weggeklickt („Nein, danke“ ohne Anmeldung oder bevor die Abfrage öffnet) */
+    mealHidden: id => mealHiddenIds().includes(id),
+    hideMeal(id) { ls.set(KEY_MEALS, JSON.stringify([...new Set([...mealHiddenIds(), id])].slice(-50))); },
     /** Hat eine Person dieses Geräts die Abfrage schon beantwortet? (einmal beim Start abgefragt) */
-    mealAnswered: id => mealDone.has(id),
-    markMealAnswered: (id, yes) => { if (yes) mealDone.add(id); else mealDone.delete(id); },
+    mealAnswered: id => Object.values(people).some(p => mealBy[p.id] && mealBy[p.id].polls.has(id)),
+    /** Antworten je Person dieses Geräts: [{id, name, answered, slots}] (slots: nur Mahlzeiten dieser Abfrage) */
+    mealAnswers(id) {
+      const own = new Set((((last && last.meals) || []).find(p => p.id === id) || { slots: [] }).slots.map(s => s.id));
+      return this.myPeople().map(p => { const m = mealBy[p.id]; return { id: p.id, name: p.name, answered: !!m && m.polls.has(id), slots: m ? m.slots.filter(s => own.has(s)) : [] }; });
+    },
+    markMealAnswered(id, personId, slots) {
+      const own = new Set((((last && last.meals) || []).find(p => p.id === id) || { slots: [] }).slots.map(s => s.id)), m = mealBy[personId] || (mealBy[personId] = { polls: new Set(), slots: [] });
+      m.polls.add(id); m.slots = m.slots.filter(s => !own.has(s)).concat(slots);
+    },
     async loadMealDone() {
-      mealDone = new Set(); const reg = [];
-      if (!mod('essen')) { mealReg = reg; mealDoneLoaded = true; return mealDone; }
+      const by = {}, reg = [];
+      if (!mod('essen')) { mealBy = by; mealReg = reg; mealDoneLoaded = true; return; }
       for (const p of Object.values(people)) {
         try {
-          const r = await get('meals/mine', { person: p.token, bearer: '' }); r.entries.forEach(e => mealDone.add(e.poll_id));
+          const r = await get('meals/mine', { person: p.token, bearer: '' }); by[p.id] = { polls: new Set(r.entries.map(e => e.poll_id)), slots: r.slots || [] };
           if (r.registration) reg.push({ name: p.name, ...r.registration }); // Essen laut Anmeldung (nur für verknüpfte Personen)
         } catch { /* egal */ }
       }
-      mealReg = reg;
-      mealDoneLoaded = true; return mealDone;
+      mealBy = by; mealReg = reg; mealDoneLoaded = true;
     },
     mealDoneLoaded: () => mealDoneLoaded,
     /** Essen laut Anmeldung für die Personen dieses Geräts: [{name, stay, days, meals, diet}] */
     mealRegistrations: () => mealReg,
     /* Mein Plan und Kalender-Abo (je Person dieses Geräts) */
     async myPlan(personId) { const p = Object.values(people).find(q => q.id === personId); if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return get('plan', { person: p.token, bearer: '' }); },
+    async calendarStatus(personId) { const p = Object.values(people).find(q => q.id === personId); if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return get('plan/kalender', { person: p.token, bearer: '' }); },
     async calendarKey(personId) { const p = Object.values(people).find(q => q.id === personId); if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return post('plan/kalender', {}, { person: p.token, bearer: '' }); },
     async calendarOff(personId) { const p = Object.values(people).find(q => q.id === personId); if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return post('plan/kalender/aus', {}, { person: p.token, bearer: '' }); },
     async myMeals(personId) { const p = Object.values(people).find(q => q.id === personId); if (!p) return { entries: [], slots: [] }; return get('meals/mine', { person: p.token, bearer: '' }); },
@@ -478,6 +540,9 @@ window.createConBackend = function (slug, opts) {
     chatUnreadOf: id => chatUnreadMap[id] || 0,
     chatTotalOf: id => chatTotalMap[id] || 0,
     /* Direktnachrichten */
+    /** Anmeldung für eine Meldung: private Nachrichten mit dem Schlüssel der Person, sonst wie beim Lesen. */
+    reportHeaders(personId) { const p = Object.values(people).find(q => q.id === personId), h = {}, v = viewerTokens(); if (p) h['x-person'] = p.token; if (v) h['x-viewer'] = v; if (orgaAuth()) h.authorization = 'Bearer ' + orgaAuth(); return h; },
+    chatPerson(tableId) { const tok = seatedToken(tableId, 'player') || hostToken(tableId); return (Object.values(people).find(p => p.token === tok) || {}).id; },
     async sendDm(personId, toId, text, topic) { const p = Object.values(people).find(q => q.id === personId); if (!p) throw new Error('Bitte zuerst mit Name und PIN anmelden.'); return post('dm', { toId, text, topic }, { person: p.token, bearer: '' }); },
     async dmInbox() {
       const out = [];

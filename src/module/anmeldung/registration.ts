@@ -1,3 +1,6 @@
+import { isDemo } from '../../demo/demo-basis';
+import { currency, money, symbol } from '../../currency';
+import { EMPTY_TRAVEL, type Travel, type Withdrawal, travelIn, withdrawIn } from './recht';
 import type { Env } from '../../env';
 import { ApiError, json, readBody } from '../../http';
 import { type ConRow, range, requireOrga, settingsOf } from '../../con';
@@ -8,6 +11,11 @@ import { reminderInfo } from '../einladungen/invites';
 import { noteChanges } from '../protokoll/protokoll';
 import { modulesOf } from '../../modulkatalog';
 import { checkPageTexts } from '../../textvars';
+import { NO_ACCOUNT, cleanAccountNo, cleanRouting, cleanSortCode, ibanOk, ibansIn, ibanText, isQrIban } from '../../girocode';
+import { rules } from '../../land';
+import { NO_WAYS, waysIn } from '../../zahlwege';
+// @ts-ignore – reines JavaScript-Modul (auch im Browser)
+import { taxOn, taxRateIn } from '../../../public/steuer.js';
 
 /**
  * Phase 9: Con-Anmeldung – Teil 9a: Einstellungen, Zimmerarten/Zimmer, Kostenberechnung.
@@ -30,12 +38,24 @@ export interface RegSettings {
   priceByType: boolean;
   /** Geschlecht „divers“ zur Auswahl anbieten (schaltet nur ein Admin um); männlich/weiblich gibt es immer bei Übernachtung. */
   genderDiverse: boolean;
-  /** Bei Übernachtung „Wunsch-Zimmerpartner“ abfragen (Standard an; umschalten nur Admins) */
+  /** Bei Übernachtung Zimmerwünsche abfragen: Wunsch-Zimmerpartner und bei mehreren Personen, wer mit wem (Standard an; umschalten nur Admins) */
   roommateWish: boolean;
   /** Bei Übernachtung Geschlecht (Pflicht) bzw. Rauchen (freiwillig) abfragen – für die Zimmerverteilung (Standard an; umschalten nur Admins).
    *  Aus: Feld fehlt, nichts wird gespeichert (Datensparsamkeit, z. B. wenn nie Fremde zusammen in ein Zimmer kommen). */
   askGender: boolean; askSmoker: boolean;
   infoText: string; privacyText: string; paymentText: string; refPrefix: string;
+  /** Konto für Überweisungen: für den Zahl-QR-Code und die Kopier-Knöpfe (IBAN in Vierergruppen gespeichert) */
+  payHolder?: string; payIban?: string; payBic?: string; payAddress?: string; paySort?: string; payRouting?: string; payAccount?: string;
+  /** Angebotene Zahlungswege (src/zahlwege.ts): Überweisung (Vorgabe an), PayPal, Wero, eigene */
+  payTransfer?: boolean; payPaypal?: boolean; paypalTo?: string; payWero?: boolean; weroTo?: string; weroLink?: string; payOther?: boolean; otherWays?: { name: string; info: string }[];
+  /** nur beim Ausliefern (withTexts): Zahlungsinfo der Orga ohne die angehängten Kontodaten */
+  ownPaymentText?: string;
+  /** Verwendungszweck mit dem Namen der anmeldenden Person („VPS27-0042 Anna Beispiel“), sonst nur die Nummer */
+  refName: boolean;
+  /** rein private Veranstaltung: kein Datenschutzhinweis auf der Anmeldeseite, keine Bestätigung */
+  privacyOff?: boolean;
+  /** Monat der letzten Änderung am Datenschutztext (JJJJ-MM) – für {Stand} */
+  privacyStand?: string;
   dayGuests: boolean; overnight: boolean;
   /** „unter 18“ abfragen; Minderjährige nur mit Aufsichtsperson */
   minors: boolean;
@@ -43,6 +63,8 @@ export interface RegSettings {
   /** Preise in Cent, je Fall genau ein Feld: ohne Verpflegung (night, dayGuest) – bei „immer dabei“ inkl. Verpflegung –
    *  und bei „wählbar“ zusätzlich mit Verpflegung (nightMeals, dayGuestMeals). Je Zimmerart entsprechend price_night / price_night_meals. */
   prices: { dayGuest: number; dayGuestMeals: number; night: number; nightMeals: number };
+  /** USA: Sales Tax in Prozent, die auf die Preise aufgeschlagen wird (0 = keine). Wirkt nur mit „Land des Veranstalters“ USA, siehe addedTax(). */
+  salesTax?: number;
   /** Tarife/Ermäßigungen (frei benannt, beliebig viele, leer = keine): jede Person wählt bei der Anmeldung höchstens einen. */
   tariffs: Tariff[];
   /** Plätze vergibt die Orga (Standard): neue Anmeldungen sind erst „eingegangen“; „auto“: sofort angemeldet bzw. Warteliste, wenn voll. */
@@ -57,8 +79,12 @@ export interface RegSettings {
   remindDays: number[];
   /** Stornoregel: bis dahin kostenlos stornieren („JJJJ-MM-TT HH:MM“, leer = keine Regel) und was danach gilt */
   freeCancelUntil: string; cancelNote: string;
+  /** Rechtliches (recht.ts): Zahlungsart zu Beginn der Anmeldung, Hinweis zum Widerrufsrecht (automatisch nach Land, eigener Text oder keiner), Pauschalreise */
+  payWay?: string; withdraw?: Withdrawal; withdrawText?: string; travel?: Travel;
   /** nur wirksam geladen, nie gespeichert: gibt es Pinnwand-Zugänge (Modul „Teilnehmer-Konten“)? Für Mailtexte. */
   boardAccess?: boolean;
+  /** nur wirksam geladen, nie gespeichert: Modul „Preise & Zahlung“ an? Aus: alles kostenlos, kein Zahlungstext, keine Stornoregel. */
+  payment?: boolean;
 }
 /** Ein Tarif: Ermäßigung in Prozent vom Preis der Person oder als fester Betrag (Cent) – pro Nacht/Tag oder einmal. */
 export interface Tariff { id: string; label: string; kind: 'percent' | 'fixed'; amount: number; per: 'unit' | 'once'; hint: string }
@@ -73,13 +99,13 @@ export function remindList(v: unknown): number[] {
 export type RegAccess = 'all' | 'invite' | 'phase';
 export const defaultRegSettings = (con: Pick<ConRow, 'slug'>): RegSettings => ({
   enabled: false, opensAt: '', closesAt: '', editUntil: '', maxDayGuests: null, maxWaitlist: null, roomChoice: true, priceByType: true, genderDiverse: false, roommateWish: true, askGender: true, askSmoker: true,
-  infoText: '', privacyText: '', paymentText: '', refPrefix: con.slug.replace(/[^a-z0-9]/gi, '').slice(0, 8).toUpperCase(),
+  infoText: '', privacyText: '', paymentText: '', refPrefix: con.slug.replace(/[^a-z0-9]/gi, '').slice(0, 8).toUpperCase(), refName: false,
   dayGuests: true, overnight: true, minors: true,
   meals: { offered: false, overnight: 'included', dayGuests: 'optional', veg: false, vegan: false },
   prices: { dayGuest: 0, dayGuestMeals: 0, night: 0, nightMeals: 0 },
   tariffs: [],
   admission: 'orga',
-  access: 'all', publicFrom: '', remindDays: [2], freeCancelUntil: '', cancelNote: DEFAULT_CANCEL_NOTE,
+  access: 'all', publicFrom: '', remindDays: [2], freeCancelUntil: '', cancelNote: DEFAULT_CANCEL_NOTE, payWay: '', withdraw: 'auto', withdrawText: '', travel: EMPTY_TRAVEL, ...NO_WAYS,
 });
 
 /** raw: so wie gespeichert (für die Verwaltung); sonst wirksam, d. h. mit den Folgen ausgeschalteter Module. */
@@ -96,10 +122,30 @@ export async function loadRegSettings(env: Env, con: ConRow, raw = false): Promi
     } catch { out = d; }
   }
   if (raw) return out;
-  // Wirksam: Modul „Übernachtung & Zimmer“ aus → nur Tagesgäste; „Einladungen“ aus → Anmeldung für alle.
+  // Wirksam: Modul „Übernachtung & Zimmer“ aus → nur Tagesgäste; „Einladungen“ aus → Anmeldung für alle;
+  // „Preise & Zahlung“ aus → alle Preise 0, keine Tarife, kein Zahlungstext, keine Stornoregel (neue Anmeldungen kosten nichts).
   // Die gespeicherte Einstellung bleibt für später erhalten.
   const mods = modulesOf(con);
-  return { ...out, ...(mods.zimmer ? {} : { overnight: false, dayGuests: true }), ...(mods.einladungen ? {} : { access: 'all' as const }), boardAccess: mods.konten };
+  return { ...out, ...(mods.zimmer ? {} : { overnight: false, dayGuests: true }), ...(mods.einladungen ? {} : { access: 'all' as const }),
+    ...(mods.zahlung ? {} : { prices: { dayGuest: 0, dayGuestMeals: 0, night: 0, nightMeals: 0 }, priceByType: false, tariffs: [], paymentText: '', ...NO_ACCOUNT, ...NO_WAYS, freeCancelUntil: '', cancelNote: '' }),
+    boardAccess: mods.konten, payment: mods.zahlung };
+}
+
+/** Konto für Überweisungen aus der Eingabe; fehlt ein Feld (ältere Oberfläche), bleibt der gespeicherte Wert. */
+export function accountIn(input: Record<string, unknown>, old: RegSettings) {
+  const had = Object.fromEntries(Object.keys(NO_ACCOUNT).map(k => [k, old[k as keyof typeof NO_ACCOUNT] || ''])) as typeof NO_ACCOUNT;
+  if (Object.keys(NO_ACCOUNT).every(k => input[k] === undefined)) return had;
+  const b: Record<string, unknown> = { ...had, ...Object.fromEntries(Object.keys(NO_ACCOUNT).filter(k => input[k] !== undefined).map(k => [k, input[k]])) };
+  const raw = String(b.payIban ?? '').replace(/[\s-]/g, '').toUpperCase(), holder = line(b.payHolder, 70, 'den Kontoinhaber', false), bic = String(b.payBic ?? '').replace(/\s/g, '').toUpperCase();
+  if (raw && !ibanOk(raw)) fail(400, 'Die IBAN stimmt nicht – bitte noch einmal prüfen.');
+  if (isQrIban(raw)) fail(400, 'Das ist eine QR-IBAN. Bitte die normale IBAN des Kontos eintragen, sonst lehnt die Bank die Zahlung ab.');
+  const paySort = cleanSortCode(b.paySort), payRouting = cleanRouting(b.payRouting), payAccount = cleanAccountNo(b.payAccount);
+  const payAddress = multiline(b.payAddress, 200).trim();
+  if (payAccount && !paySort && !payRouting) fail(400, rules().pay === 'us' ? 'Zur Kontonummer gehört die Routingnummer.' : 'Zur Kontonummer gehört der Sort Code.');
+  if ((paySort || payRouting) && !payAccount) fail(400, 'Bitte auch die Kontonummer eintragen.');
+  if ((raw || payAccount) && !holder) fail(400, 'Bitte auch den Kontoinhaber eintragen.');
+  if (bic && !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(bic)) fail(400, 'Der BIC hat 8 oder 11 Zeichen.');
+  return { payHolder: holder, payIban: ibanText(raw), payBic: bic, payAddress, paySort, payRouting, payAccount };
 }
 
 const ACCESS_TXT: Record<string, string> = { all: 'Alle', invite: 'Nur mit Einladung', phase: 'Erst Einladung, dann alle' };
@@ -107,11 +153,12 @@ const ACCESS_TXT: Record<string, string> = { all: 'Alle', invite: 'Nur mit Einla
 export const REG_LABELS: Record<string, string> = {
   enabled: 'Anmeldung ist offen', opensAt: 'Offen ab', closesAt: 'Anmeldeschluss', editUntil: 'Ändern und Stornieren bis',
   maxDayGuests: 'Tagesgäste pro Tag', maxWaitlist: 'Warteliste höchstens', roomChoice: 'Zimmerart bei der Anmeldung wählen', priceByType: 'Preis je Zimmerart',
-  genderDiverse: 'Geschlecht „divers“', roommateWish: 'Wunsch-Zimmerpartner', askGender: 'Geschlecht abfragen', askSmoker: 'Rauchen abfragen', infoText: 'Infotext', privacyText: 'Datenschutzhinweis', paymentText: 'Zahlungsinfo', refPrefix: 'Kürzel Verwendungszweck',
+  genderDiverse: 'Geschlecht „divers“', roommateWish: 'Zimmerwünsche abfragen', askGender: 'Geschlecht abfragen', askSmoker: 'Rauchen abfragen', privacyOff: 'Kein Datenschutzhinweis (private Veranstaltung)', infoText: 'Infotext', privacyText: 'Datenschutzhinweis', paymentText: 'Zahlungsinfo', payHolder: 'Kontoinhaber', payIban: 'IBAN', payBic: 'BIC', payTransfer: 'Zahlungsweg Überweisung', payPaypal: 'Zahlungsweg PayPal', paypalTo: 'PayPal-Name oder -Adresse', payWero: 'Zahlungsweg Wero', weroTo: 'Wero-Nummer oder -Adresse', weroLink: 'Wero-Zahlungslink', payOther: 'Weiterer Zahlungsweg', otherWays: 'Weitere Zahlungswege', refPrefix: 'Kürzel Verwendungszweck', refName: 'Name im Verwendungszweck',
   dayGuests: 'Tagesgäste', overnight: 'Übernachtung', minors: '„Unter 18“ abfragen', 'meals.offered': 'Verpflegung angeboten', 'meals.overnight': 'Verpflegung bei Übernachtung',
   'meals.dayGuests': 'Verpflegung für Tagesgäste', 'meals.veg': 'Vegetarisch', 'meals.vegan': 'Vegan', 'prices.dayGuest': 'Preis Tagesgast|€', 'prices.dayGuestMeals': 'Preis Tagesgast mit Verpflegung|€',
-  'prices.night': 'Preis pro Nacht|€', 'prices.nightMeals': 'Preis pro Nacht mit Verpflegung|€', tariffs: 'Tarife', admission: 'Plätze vergibt die Orga',
-  access: 'Wer darf sich anmelden', publicFrom: 'Für alle offen ab', remindDays: 'Erinnerung (Tage vorher)', freeCancelUntil: 'Kostenlos stornieren bis', cancelNote: 'Danach gilt',
+  'prices.night': 'Preis pro Nacht|€', 'prices.nightMeals': 'Preis pro Nacht mit Verpflegung|€', tariffs: 'Tarife', salesTax: 'Sales Tax (%)', admission: 'Plätze vergibt die Orga',
+  access: 'Wer darf sich anmelden', publicFrom: 'Für alle offen ab', remindDays: 'Erinnerung (Tage vorher)', freeCancelUntil: 'Kostenlos stornieren bis', cancelNote: 'Danach gilt', payWay: 'Zahlungsart', withdraw: 'Hinweis zum Widerrufsrecht', withdrawText: 'Eigener Hinweis zum Widerrufsrecht', 'travel.status': 'Pauschalreise', 'travel.organiser': 'Reiseveranstalter', 'travel.insurerName': 'Absicherer', 'travel.insurerAddress': 'Anschrift des Absicherers', 'travel.insurerPhone': 'Telefon des Absicherers', 'travel.insurerEmail': 'E-Mail des Absicherers', 'travel.certificate': 'Sicherungsschein', 'travel.contact': 'Notruf oder Kontaktstelle', 'travel.minPeople': 'Mindestteilnehmerzahl', 'travel.minUntil': 'Absage bis', 'travel.mobility': 'Eignung bei eingeschränkter Mobilität', 'travel.entry': 'Einreise und Gesundheit', 'travel.noAdvance': 'Keine Zahlung vor dem Ende der Con',
+  
 };
 
 /* ---------- Prüfen ---------- */
@@ -119,7 +166,7 @@ const MAX_CENTS = 1_000_000; // 10.000 €
 export function cents(v: unknown, label: string): number {
   if (v === '' || v == null) return 0;
   const n = Number(v);
-  if (!Number.isInteger(n) || n < 0 || n > MAX_CENTS) fail(400, label + ': bitte einen Betrag zwischen 0 und 10.000 € angeben.');
+  if (!Number.isInteger(n) || n < 0 || n > MAX_CENTS) fail(400, label + ': bitte einen Betrag zwischen 0 und 10.000 ' + symbol() + ' angeben.');
   return n;
 }
 function stamp(v: unknown, label: string): string {
@@ -173,9 +220,13 @@ export function regSettingsInput(b: Record<string, unknown>, con: ConRow, old: R
     askGender: b.askGender === undefined ? old.askGender !== false : b.askGender !== false,
     askSmoker: b.askSmoker === undefined ? old.askSmoker !== false : b.askSmoker !== false,
     infoText: multiline(b.infoText, 5000),
+    privacyOff: b.privacyOff === undefined ? old.privacyOff === true : b.privacyOff === true,
+    privacyStand: multiline(b.privacyText, 12000) !== (old.privacyText || '') ? new Date().toISOString().slice(0, 7) : old.privacyStand || '',
     privacyText: multiline(b.privacyText, 12000), // ganze Datenschutzerklärung passt hinein (Vorlage: docs/Datenschutz-Vorlage.md)
     paymentText: multiline(b.paymentText, 1000),
+    ...accountIn(b, old), ...waysIn(b, old, modulesOf(con).zahlung !== false),
     refPrefix: String(b.refPrefix ?? old.refPrefix).trim().toUpperCase(),
+    refName: b.refName === undefined ? old.refName === true : b.refName === true,
     dayGuests: b.dayGuests !== false,
     overnight: b.overnight !== false,
     minors: b.minors !== false,
@@ -189,6 +240,7 @@ export function regSettingsInput(b: Record<string, unknown>, con: ConRow, old: R
       dayGuestMeals: cents(p.dayGuestMeals === undefined ? old.prices.dayGuestMeals : p.dayGuestMeals, 'Preis Tagesgast mit Verpflegung'),
       night: cents(p.night === undefined ? old.prices.night : p.night, 'Preis pro Nacht'),
       nightMeals: cents(p.nightMeals === undefined ? old.prices.nightMeals : p.nightMeals, 'Preis pro Nacht mit Verpflegung') },
+    salesTax: b.salesTax === undefined ? old.salesTax || 0 : taxRateIn(b.salesTax) ?? fail(400, 'Sales Tax: bitte einen Satz von 0 bis 25 % angeben (höchstens vier Nachkommastellen).'),
     tariffs: b.tariffs === undefined ? old.tariffs || [] : tariffsIn(b.tariffs, old.tariffs || []),
     admission: b.admission === undefined ? (old.admission === 'auto' ? 'auto' : 'orga') : b.admission === 'auto' ? 'auto' : 'orga',
     access: b.access === undefined ? old.access || 'all' : pick(b.access, ['all', 'invite', 'phase'] as const, 'Wer darf sich anmelden?'),
@@ -196,15 +248,19 @@ export function regSettingsInput(b: Record<string, unknown>, con: ConRow, old: R
     remindDays: b.remindDays === undefined ? remindList(old.remindDays ?? [2]) : remindList(b.remindDays),
     freeCancelUntil: b.freeCancelUntil === undefined ? old.freeCancelUntil || '' : stamp(b.freeCancelUntil, 'Kostenlos stornieren bis'),
     cancelNote: b.cancelNote === undefined ? old.cancelNote ?? DEFAULT_CANCEL_NOTE : multiline(b.cancelNote, 300).trim(),
+    payWay: b.payWay === undefined ? old.payWay || '' : line(b.payWay, 120, 'die Zahlungsart', false),
+    withdraw: withdrawIn(b.withdraw, old.withdraw), withdrawText: b.withdrawText === undefined ? old.withdrawText || '' : multiline(b.withdrawText, 1000).trim(),
+    travel: travelIn(b.travel, old.travel, con),
   };
+  if (s.withdraw === 'own' && !s.withdrawText) fail(400, 'Bitte den eigenen Hinweis zum Widerrufsrecht eintragen oder „Automatisch“ wählen.');
   if (s.access !== 'phase') s.publicFrom = '';
   if (s.maxDayGuests !== null && (!Number.isInteger(s.maxDayGuests) || s.maxDayGuests < 0 || s.maxDayGuests > 5000)) fail(400, 'Tagesgäste pro Tag: bitte eine Zahl von 0 bis 5000 oder leer lassen.');
   if (s.maxWaitlist !== null && (!Number.isInteger(s.maxWaitlist) || s.maxWaitlist < 0 || s.maxWaitlist > 5000)) fail(400, 'Warteliste: bitte eine Zahl von 0 (keine Warteliste) bis 5000 oder leer lassen (unbegrenzt).');
-  if (!/^[A-Z0-9-]{0,10}$/.test(s.refPrefix)) fail(400, 'Kürzel für den Verwendungszweck: höchstens 10 Zeichen, nur Buchstaben, Ziffern und Bindestrich.');
+  if (!/^[A-Z0-9-]{0,10}$/.test(s.refPrefix)) fail(400, 'Anfang des Verwendungszwecks: höchstens 10 Zeichen, nur Buchstaben, Ziffern und Bindestrich.');
   if (!s.dayGuests && !s.overnight) fail(400, 'Bitte Tagesgäste, Übernachtung oder beides anbieten.');
   const tz = con.time_zone;
   if (s.opensAt && s.closesAt && stampMs(s.closesAt, tz) <= stampMs(s.opensAt, tz)) fail(400, 'Der Anmeldeschluss muss nach dem Beginn der Anmeldung liegen.');
-  if (s.freeCancelUntil) {
+  if (s.freeCancelUntil && old.payment !== false) { // ohne „Preise & Zahlung“ gibt es das Feld nicht
     // Nach „Ändern und Stornieren bis“ storniert niemand mehr selbst – eine spätere Frist wäre irreführend
     const edit = s.editUntil || s.closesAt;
     if (edit && stampMs(s.freeCancelUntil, tz) > stampMs(edit, tz)) fail(400, '„Kostenlos stornieren bis“ darf nicht nach „Ändern und Stornieren bis“ liegen' + (s.editUntil ? '' : ' (leer = Anmeldeschluss)') + '.');
@@ -224,20 +280,21 @@ export function regWarnings(s: RegSettings, types: { beds: number; count: number
   const w: string[] = [];
   if (s.overnight && !types.length) w.push('Übernachtung ist angeboten, aber es gibt noch keine Zimmerart.');
   if (s.overnight && types.length && !types.some(t => t.count > 0)) w.push('Die Zimmerarten haben noch keine Zimmer (Anzahl 0).');
-  const nightRule = mealRule(s, 'night'), dayRule = mealRule(s, 'day');
-  if (s.overnight && singleNightPrice(s) && !s.prices.night) w.push('Preis pro Nacht (Verpflegung & Preise) steht noch auf 0 €.');
+  const nightRule = mealRule(s, 'night'), dayRule = mealRule(s, 'day'), pay = s.payment !== false;
+  if (pay && s.overnight && singleNightPrice(s) && !s.prices.night) w.push('Preis pro Nacht (Anmeldung einrichten › Preise) steht noch auf 0 ' + symbol() + '.');
   // Preis je Zimmerart: eine Art ohne Preis, während andere etwas kosten – wahrscheinlich vergessen
-  if (s.overnight && !singleNightPrice(s)) {
+  if (pay && s.overnight && !singleNightPrice(s)) {
     const withRooms = types.filter(t => t.count > 0), free = withRooms.filter(t => !t.priceNight);
-    if (free.length && free.length < withRooms.length) w.push('Preis pro Nacht fehlt bei ' + free.map(t => t.name).join(', ') + ' (Verpflegung & Preise) – andere Zimmerarten kosten etwas.');
+    if (free.length && free.length < withRooms.length) w.push('Preis pro Nacht fehlt bei ' + free.map(t => t.name).join(', ') + ' (Anmeldung einrichten › Preise) – andere Zimmerarten kosten etwas.');
   }
-  if (s.overnight && nightRule === 'optional') {
+  if (pay && s.overnight && nightRule === 'optional') {
     if (singleNightPrice(s) ? !s.prices.nightMeals : types.some(t => t.count > 0 && !t.priceNightMeals))
       w.push('Übernachtung mit Verpflegung: ' + (singleNightPrice(s) ? 'der Preis fehlt' : 'Preis fehlt bei ' + types.filter(t => t.count > 0 && !t.priceNightMeals).map(t => t.name).join(', ')) + ' (Verpflegung & Preise).');
   }
-  if (s.dayGuests && dayRule === 'optional' && !s.prices.dayGuestMeals) w.push('Tagesgast mit Verpflegung: der Preis fehlt (Verpflegung & Preise).');
+  if (pay && s.dayGuests && dayRule === 'optional' && !s.prices.dayGuestMeals) w.push('Tagesgast mit Verpflegung: der Preis fehlt (Verpflegung & Preise).');
   if (s.meals.offered && !s.meals.veg && !s.meals.vegan) w.push('Verpflegung ohne vegetarische oder vegane Auswahl – gewollt?');
-  if (s.enabled && !s.privacyText) w.push('Es fehlt ein Datenschutztext für die Anmeldeseite.');
+  if (s.privacyOff) { /* private Veranstaltung: ohne Datenschutzhinweis */ }
+  else if (s.enabled && !s.privacyText) w.push('Es fehlt ein Datenschutztext für die Anmeldeseite.');
   else if (/\[[^\]\n]{2,}\]/.test(s.privacyText)) w.push('Im Datenschutztext stehen noch Stellen in [eckigen Klammern] aus der Vorlage (Anmeldung einrichten › Texte).');
   return w;
 }
@@ -245,8 +302,10 @@ export function regWarnings(s: RegSettings, types: { beds: number; count: number
 /* ---------- Kosten ---------- */
 export interface CostType { id: string; name: string; price_night: number; price_night_meals: number }
 export interface CostPerson { stay: 'day' | 'night'; days: string[]; lodgingTypeId?: string | null; meals?: boolean; tariffId?: string }
-/** tariff: Ermäßigungszeile (sum negativ) */
-export interface CostLine { label: string; qty: number; unit: number; sum: number; tariff?: boolean }
+/** tariff: Ermäßigungszeile (sum negativ); tax: aufgeschlagene Steuer (USA) */
+export interface CostLine { label: string; qty: number; unit: number; sum: number; tariff?: boolean; tax?: boolean }
+/** Satz, der auf die Preise aufgeschlagen wird: nur in den USA, sonst 0 (dort sind alle Preise Endpreise). */
+export const addedTax = (s: Pick<RegSettings, 'salesTax'>): number => (rules().tax as { addOn?: boolean }).addOn && s.salesTax ? s.salesTax : 0;
 
 /** Muss die Person Verpflegung haben, darf sie wählen, oder gibt es keine? */
 export function mealRule(s: RegSettings, stay: 'day' | 'night'): 'none' | 'optional' | 'required' {
@@ -258,8 +317,13 @@ export function mealRule(s: RegSettings, stay: 'day' | 'night'): 'none' | 'optio
 /** Ein Übernachtungspreis für alle: ohne Zimmerwahl immer, sonst wenn so eingestellt. */
 export const singleNightPrice = (s: Pick<RegSettings, 'roomChoice' | 'priceByType'>) => s.roomChoice === false || s.priceByType === false;
 
-/** Preis der Person mit Tarif: Ermäßigung als eigene Zeile, höchstens so viel wie der Preis (nie unter 0). */
+/** Kostenzeilen einer Person: Preis, Ermäßigung und (nur USA) die aufgeschlagene Steuer als eigene Zeile. */
 export function personCost(s: RegSettings, types: Map<string, CostType>, p: CostPerson): CostLine[] {
+  const lines = reducedCost(s, types, p), rate = addedTax(s), tax = taxOn(lines.reduce((a, l) => a + l.sum, 0), rate);
+  return tax > 0 ? [...lines, { label: 'Sales Tax', qty: 1, unit: tax, sum: tax, tax: true }] : lines;
+}
+/** Preis der Person mit Tarif: Ermäßigung als eigene Zeile, höchstens so viel wie der Preis (nie unter 0). */
+function reducedCost(s: RegSettings, types: Map<string, CostType>, p: CostPerson): CostLine[] {
   const base = basePersonCost(s, types, p), t = p.tariffId ? (s.tariffs || []).find(x => x.id === p.tariffId) : undefined;
   if (!t || !base.length) return base;
   const n = base[0].qty, sum = base.reduce((a, l) => a + l.sum, 0);
@@ -284,7 +348,7 @@ export function registrationCost(s: RegSettings, types: Map<string, CostType>, p
   const per = persons.map(p => personCost(s, types, p));
   return { persons: per, total: per.flat().reduce((a, l) => a + l.sum, 0) };
 }
-export const euro = (c: number) => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+export const euro = (c: number) => money(c);
 
 /* ---------- Zimmerarten und Zimmer ---------- */
 interface TypeRow { id: string; con_id: string; name: string; short: string; beds: number; max_beds: number | null; price_night: number; price_night_meals: number; sort: number }
@@ -314,9 +378,11 @@ export async function getRegAdmin(req: Request, env: Env, con: ConRow) {
     env.DB.prepare(`SELECT g.status, COUNT(*) AS n FROM registrants r JOIN registrations g ON g.id = r.registration_id WHERE r.con_id = ? GROUP BY g.status`).bind(con.id).all<{ status: string; n: number }>(),
   ]);
   const r = range(con), days = r.days.map(d => d.date);
-  return json({
-    con: { name: con.name, slug: con.slug, logoUrl: settingsOf(con).logoUrl },
-    settings, lodgingTypes: types, warnings: regWarnings(settings, types),
+  return json({ demo: isDemo(env),
+    stamp: await regStamp(env, con.id), // Stand der Einstellungen: beim Speichern mitschicken (veraltete Seiten abweisen)
+    con: { name: con.name, slug: con.slug, logoUrl: settingsOf(con).logoUrl, begin: con.first_day + ' ' + (con.start_time || '00:00'), status: con.status },
+    // Hinweise nach den wirksamen Einstellungen: Modul „Übernachtung & Zimmer“ aus → keine Zimmerwarnung, „Preise & Zahlung“ aus → keine Preiswarnung
+    settings, lodgingTypes: types, warnings: regWarnings(await loadRegSettings(env, con), types),
     days, nights: days.slice(0, -1), timeZone: con.time_zone,
     counts: Object.fromEntries(counts.results.map(c => [c.status, c.n])),
     // Erinnerung vor „für alle offen“: wann, wie viele Eingeladene ohne Anmeldung noch offen, wie viele schon erinnert
@@ -344,20 +410,40 @@ function regStatusOf(s: RegSettings, con: ConRow, L: Lang = 'de', now = Date.now
   return { state, text: text + draft };
 }
 
+const regStamp = async (env: Env, conId: string) => (await env.DB.prepare('SELECT updated_ms FROM reg_settings WHERE con_id = ?').bind(conId).first<{ updated_ms: number }>())?.updated_ms || 0;
+const STALE_REG = 'Die Einstellungen der Anmeldung wurden inzwischen geändert (von jemand anderem oder auf einem anderen Gerät). Bitte die Seite neu laden und die Änderung noch einmal machen.';
+
 export async function saveRegSettings(req: Request, env: Env, con: ConRow) {
-  const who = await requireOrga(req, env, con), old = await loadRegSettings(env, con, true);
-  const s = regSettingsInput(await readBody(req), con, old);
+  const who = await requireOrga(req, env, con), at = await regStamp(env, con.id), old = await loadRegSettings(env, con, true), b = await readBody(req);
+  // Seite mit altem Stand: nicht still die neueren Preise oder „Anmeldung offen“ zurücksetzen
+  if (b.stamp !== undefined && Number(b.stamp) !== at) throw new ApiError(409, STALE_REG, { stale: true });
+  const s = regSettingsInput(b, con, old);
+  const purged = (old as unknown as { purgedMs?: number }).purgedMs; // Vermerk „Anmeldedaten gelöscht“ bleibt
+  if (purged) (s as unknown as { purgedMs?: number }).purgedMs = purged;
+  // Zwei verschiedene Konten im selben Text: Die Überweisung könnte auf dem falschen landen
+  if (s.payIban && ibansIn(s.paymentText).some(x => x !== s.payIban!.replace(/\s/g, ''))) fail(400, 'In der Zahlungsinfo steht eine andere IBAN als im Feld „IBAN“. Bitte angleichen, sonst geht Geld aufs falsche Konto.');
   checkPageTexts([{ label: 'Infotext', text: s.infoText }, { label: 'Datenschutz', text: s.privacyText }, { label: 'Zahlungsinfo', text: s.paymentText }]);
   if (s.genderDiverse !== (old.genderDiverse === true) && !who.admin) fail(403, '„Divers“ anbieten oder nicht entscheidet ein Admin.');
-  if (s.roommateWish !== (old.roommateWish !== false) && !who.admin) fail(403, 'Ob nach dem Wunsch-Zimmerpartner gefragt wird, entscheidet ein Admin.');
+  if (s.roommateWish !== (old.roommateWish !== false) && !who.admin) fail(403, 'Ob Zimmerwünsche abgefragt werden, entscheidet ein Admin.');
   if (s.askGender !== (old.askGender !== false) && !who.admin) fail(403, 'Ob nach dem Geschlecht gefragt wird, entscheidet ein Admin.');
   if (s.askSmoker !== (old.askSmoker !== false) && !who.admin) fail(403, 'Ob nach dem Rauchen gefragt wird, entscheidet ein Admin.');
-  await env.DB.prepare('INSERT INTO reg_settings (con_id, data, updated_ms) VALUES (?, ?, ?) ON CONFLICT (con_id) DO UPDATE SET data = excluded.data, updated_ms = excluded.updated_ms')
-    .bind(con.id, JSON.stringify(s), Date.now()).run();
+  // nur speichern, wenn der Stand noch der gelesene ist (auch bei gleichzeitigem Speichern)
+  const written = await env.DB.prepare('INSERT INTO reg_settings (con_id, data, updated_ms) VALUES (?1, ?2, ?3) ON CONFLICT (con_id) DO UPDATE SET data = excluded.data, updated_ms = excluded.updated_ms WHERE reg_settings.updated_ms = ?4')
+    .bind(con.id, JSON.stringify(s), Math.max(Date.now(), at + 1), at).run();
+  if (!written.meta.changes) throw new ApiError(409, STALE_REG, { stale: true });
+  // USA: Rechnungen und Auswertungen rechnen mit demselben Satz wie die Anmeldung
+  if (addedTax(s) !== addedTax(old)) await env.DB.prepare("UPDATE cons SET settings = json_patch(COALESCE(NULLIF(settings, ''), '{}'), ?), rev = rev + 1 WHERE id = ?")
+    .bind(JSON.stringify({ rechnung: addedTax(s) ? { taxMode: 'rate', taxRate: addedTax(s), dayRate: null, nightRate: null } : { taxMode: 'none' } }), con.id).run();
   // fürs Protokoll – Auswahlwerte so, wie sie in der Verwaltung heißen
-  const readable = (x: RegSettings) => ({ ...x, tariffs: (x.tariffs || []).map(t => t.label + ' (' + tariffEffect(t) + ')').join(', ') || 'keine', admission: x.admission !== 'auto', access: ACCESS_TXT[x.access] || x.access }) as unknown as Record<string, unknown>;
+  const readable = (x: RegSettings) => ({ ...x, tariffs: (x.tariffs || []).map(t => t.label + ' (' + tariffEffect(t) + ')').join(', ') || 'keine', otherWays: (x.otherWays || []).map(w => w.name + ': ' + w.info).join(', ') || 'keine', admission: x.admission !== 'auto', access: ACCESS_TXT[x.access] || x.access }) as unknown as Record<string, unknown>;
   noteChanges(env, readable(old), readable(s), REG_LABELS);
-  return getRegAdmin(req, env, con);
+  const res = await getRegAdmin(req, env, con), warnings: string[] = [], lang = await langOf(req, env);
+  // Angebot abgeschaltet, das schon jemand gebucht hat: Diese Anmeldungen bleiben, wie sie sind
+  const booked = async (where: string) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM registrants p JOIN registrations g ON g.id = p.registration_id WHERE g.con_id = ? AND g.status IN ('pending', 'confirmed', 'waitlist') AND ${where}`).bind(con.id).first<{ n: number }>())?.n || 0;
+  const off = async (was: boolean, is: boolean, where: string, one: string, many: string) => { if (!was || is) return; const n = await booked(where); if (n) warnings.push(tf(n === 1 ? one : many, lang, ...(n === 1 ? [] : [n]))); };
+  await off(old.overnight, s.overnight, "p.stay = 'night'", 'Übernachtung ist jetzt aus. Eine Person hat aber schon eine gebucht – ihre Anmeldung bleibt, wie sie ist.', 'Übernachtung ist jetzt aus. {*} Personen haben aber schon eine gebucht – ihre Anmeldungen bleiben, wie sie sind.');
+  await off(old.dayGuests, s.dayGuests, "p.stay != 'night'", 'Tagesgäste sind jetzt aus. Eine Person ist aber schon so angemeldet – ihre Anmeldung bleibt, wie sie ist.', 'Tagesgäste sind jetzt aus. {*} Personen sind aber schon so angemeldet – ihre Anmeldungen bleiben, wie sie sind.');
+  return warnings.length ? json({ ...(await res.json() as object), warnings }) : res;
 }
 
 /** Zimmerart anlegen oder ändern; die Anzahl legt Zimmer an oder entfernt freie Zimmer (von hinten). */

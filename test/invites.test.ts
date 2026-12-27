@@ -1,6 +1,7 @@
 import { env, exports } from 'cloudflare:workers';
 import { expect, it } from 'vitest';
 import { processInvites } from '../src/module/einladungen/invites';
+import { bis } from './hilfen-warten';
 
 const call = async (path: string, body?: unknown, o: { token?: string; invite?: string; ip?: string } = {}) => {
   const headers: Record<string, string> = { 'content-type': 'application/json', 'cf-connecting-ip': o.ip || '203.0.113.70' };
@@ -36,11 +37,11 @@ it('Einladungen 9d: nur Admin, nur mit Einwilligung, Warteschlange, Vorbelegung,
   // Orga-Link der neuen Con darf keine Einladungen (fremde Adressen)
   const key = (await call(C + 'orga/keys', { label: 'Helfer' }, T)).data.key;
   const orga = (await call(C + 'orga/login', { key })).data.token;
-  expect((await call(C + 'orga/einladungen', undefined, { token: orga })).data).toMatchObject({ admin: false, sources: [] }); // Orga: keine Quellen
+  expect((await call(C + 'orga/einladungen', undefined, { token: orga })).status).toBe(403); // Einladungen sind Sache der Admins
   expect((await call(C + 'orga/einladungen', { from: 'alt-26' }, { token: orga })).status).toBe(403);
 
   let o = (await call(C + 'orga/einladungen', undefined, T)).data;
-  expect(o.sources).toEqual([{ slug: 'alt-26', name: 'Alt 26', firstDay: day(10), lastDay: day(11), consented: 2, open: 2 }]); // Xaver, Vera
+  expect(o.sources).toEqual([{ slug: 'alt-26', name: 'Alt 26', firstDay: day(10), lastDay: day(11), consented: 2, open: 2, registered: 0, earlier: true }]); // Xaver, Vera
   expect(o.mailReady).toBe(false);
   expect(o.regState).toBe('disabled');
   expect((await call(C + 'orga/einladungen', { from: 'alt-26' }, T)).data.error).toMatch(/E-Mail-Versand/);
@@ -55,7 +56,7 @@ it('Einladungen 9d: nur Admin, nur mit Einwilligung, Warteschlange, Vorbelegung,
   try {
     const q = await call(C + 'orga/einladungen', { from: 'alt-26', message: 'Hallo {Vorname},\n\nWir würden uns freuen!' }, T);
     expect(q.data.queued).toBe(2);
-    await wait();
+    await bis(() => mails.length >= 2);
     expect(mails.map(m => m.to).sort()).toEqual(['vera@example.org', 'xaver@example.org']); // nie Begleitperson, nie ohne Einwilligung
     const xm = mails.find(m => m.to === 'xaver@example.org');
     expect(xm.subject).toBe('Einladung: Neu 27');
@@ -97,14 +98,15 @@ it('Einladungen 9d: nur Admin, nur mit Einwilligung, Warteschlange, Vorbelegung,
   } finally { globalThis.fetch = orig; }
 });
 
-it('Einladungen 9d: von Hand – per Mail oder als Link, auch für Orga-Links, ohne fremde Adressen', async () => {
+it('Einladungen 9d: von Hand – per Mail oder als Link, nicht für Orga-Links', async () => {
   const admin = (await call('admin/login', { password: 'geheim-genug-123' }, { ip: '203.0.113.95' })).data.token;
   expect((await call('cons', { name: 'Hand 28', slug: 'hand-28', firstDay: day(500), lastDay: day(501), startTime: '14:00', endTime: '13:00', status: 'active' }, { token: admin })).status).toBe(201);
   const C = 'c/hand-28/';
   await call(C + 'orga/anmeldung/einstellungen', { enabled: true, dayGuests: true, overnight: false, meals: { offered: false } }, { token: admin });
   const key = (await call(C + 'orga/keys', { label: 'Helfer' }, { token: admin })).data.key;
-  const orga = (await call(C + 'orga/login', { key }, { ip: '203.0.113.96' })).data.token, O = { token: orga };
+  const orga = (await call(C + 'orga/login', { key }, { ip: '203.0.113.96' })).data.token, O = { token: admin };
   expect((await call(C + 'orga/einladungen/manuell', { entries: [{ email: 'a@example.org' }] })).status).toBe(401);
+  expect((await call(C + 'orga/einladungen/manuell', { mode: 'link', entries: [{ email: 'a@example.org' }] }, { token: orga })).status).toBe(403);
 
   // Link erzeugen (geht auch ohne Mail-Versand): Vorbelegung, neuer Link ersetzt den alten
   const l1 = await call(C + 'orga/einladungen/manuell', { mode: 'link', entries: [{ email: 'Neu@Example.org', firstName: 'Nele', lastName: 'Neu' }] }, O);
@@ -135,21 +137,13 @@ it('Einladungen 9d: von Hand – per Mail oder als Link, auch für Orga-Links, o
     const r = await call(C + 'orga/einladungen/manuell', { message: 'Hallo {Vorname}, komm doch mit!', entries: [{ email: 'otto@example.org', firstName: 'Otto' }, { email: 'nein@example.org' }, { email: 'OTTO@example.org' }, { email: 'neu@example.org' }] }, O);
     expect(r.data.queued).toBe(1);
     expect(r.data.skipped).toEqual([{ email: 'nein@example.org', reason: 'möchte keine Einladungen' }, { email: 'neu@example.org', reason: 'schon eingeladen' }]);
-    await wait();
+    await bis(() => mails.some(x => x.to === 'otto@example.org'));
     const m = mails.find(x => x.to === 'otto@example.org');
     expect(m.body).toContain('Hallo Otto');
     expect(m.body).toContain('komm doch mit!');
-    // Orga sieht nur von Hand Eingeladene, keine Quellen anderer Cons
     const ov = (await call(C + 'orga/einladungen', undefined, O)).data;
-    expect(ov.admin).toBe(false);
-    expect(ov.sources).toEqual([]);
     expect(ov.invites.map((x: any) => x.email).sort()).toEqual(['neu@example.org', 'otto@example.org']);
     expect(ov.counts).toMatchObject({ sent: 1, links: 1 });
-    // Woanders hergekommene Einladungen sieht die Orga nicht
-    const conId = (await DB.prepare("SELECT id FROM cons WHERE slug = 'hand-28'").first<{ id: string }>())!.id;
-    await DB.prepare("INSERT INTO invites (id, con_id, from_con_id, email, origin, status, created_ms) VALUES ('x-alt', ?, 'irgendwas', 'fremd@example.org', 'https://example.com', 'sent', 1)").bind(conId).run();
-    expect((await call(C + 'orga/einladungen', undefined, O)).data.invites.some((x: any) => x.email === 'fremd@example.org')).toBe(false);
-    expect((await call(C + 'orga/einladungen', undefined, { token: admin })).data.invites.some((x: any) => x.email === 'fremd@example.org')).toBe(true);
   } finally { globalThis.fetch = orig; }
 });
 
@@ -177,7 +171,7 @@ it('Einladungsliste: Einwilligungen überleben das Löschen einer Con; einladen 
   }) as typeof fetch;
   try {
     expect((await call(C + 'orga/einladungen', { from: '_einladungsliste', message: 'Hallo {Vorname}!' }, T)).data.queued).toBe(1);
-    await wait(); await processInvites(env as any);
+    await wait(); await processInvites(env as any); await bis(() => mails.some(x => x.to === 'ina@example.org'));
     const m = mails.find(x => x.to === 'ina@example.org');
     expect(m.body).toContain('Hallo Ina!');
     const tok = m.body.match(/#i=([\w-]+)/)[1];
@@ -212,12 +206,14 @@ it('Einladen aus allen früheren Cons: nur Cons vor dieser, jede Adresse einmal,
   const C = 'c/ziel-29/';
   const o = (await call(C + 'orga/einladungen', undefined, T)).data;
   expect(o.last).toBe('quelle-b'); // nicht die spätere Con
-  const emails = async () => (await DB.prepare("SELECT email FROM (SELECT r.email FROM registrations r JOIN cons c ON c.id = r.con_id WHERE c.first_day < (SELECT first_day FROM cons WHERE slug = 'ziel-29') AND r.invite_ok = 1 AND r.status IN ('confirmed', 'waitlist', 'pending', 'purged') UNION SELECT email FROM invite_contacts) WHERE email NOT IN (SELECT email FROM invite_optout)").all()).results.length;
-  expect(o.all).toEqual({ consented: await emails(), open: await emails() });
+  // Unabhängig nachgerechnet: Je Adresse zählt die letzte Angabe (ein späteres Nein nimmt das Ja zurück)
+  const letzte = new Map((await DB.prepare('SELECT email, invite_ok FROM registrations ORDER BY created_ms').all<{ email: string; invite_ok: number }>()).results.map(r => [r.email, r.invite_ok]));
+  const emails = async () => (await DB.prepare("SELECT email FROM (SELECT r.email FROM registrations r JOIN cons c ON c.id = r.con_id WHERE c.first_day < (SELECT first_day FROM cons WHERE slug = 'ziel-29') AND r.invite_ok = 1 AND r.status IN ('confirmed', 'waitlist', 'pending', 'purged') UNION SELECT email FROM invite_contacts) WHERE email NOT IN (SELECT email FROM invite_optout)").all<{ email: string }>()).results.filter(r => letzte.get(r.email) !== 0).length;
+  expect(o.all).toEqual({ consented: await emails(), open: await emails(), registered: 0 });
   // nur Admin
   const key = (await call(C + 'orga/keys', { label: 'Helfer' }, T)).data.key;
   const orga = { token: (await call(C + 'orga/login', { key })).data.token };
-  expect((await call(C + 'orga/einladungen', undefined, orga)).data.all).toBeNull();
+  expect((await call(C + 'orga/einladungen', undefined, orga)).status).toBe(403);
   expect((await call(C + 'orga/einladungen', { from: '_alle' }, orga)).status).toBe(403);
   const q = await call(C + 'orga/einladungen', { from: '_alle', message: 'Hallo {Vorname}!' }, T);
   expect(q.data.queued).toBe(o.all.open);

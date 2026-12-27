@@ -1,9 +1,10 @@
 import type { Env } from '../../env';
-import { type ConRow, bump, requireOrga, settingsOf } from '../../con';
+import { type ConRow, PAST_ADMIN_MSG, bump, endTooSoon, movesIntoPast, requireOrga, settingsOf } from '../../con';
+import { zonedMs } from '../../tz';
 import { ApiError, json, readBody } from '../../http';
 import { CON_LABELS, restorePlaces } from '../../orga';
 import { REG_LABELS } from '../anmeldung/registration';
-import { DEMO_BLOCKED_MSG, isDemo } from '../../demo/demo-basis';
+import { DEMO_BLOCKED_MSG, DEMO_USER, isDemo } from '../../demo/demo-basis';
 import { type Lang, langOf, t, tf } from '../../i18n/i18n';
 
 /** Zeile aus dem Protokoll („Untertitel: „A“ → „B““) übersetzen: Bezeichnung und an/aus/leer ja, Texte in „…“ nie. */
@@ -45,7 +46,7 @@ export async function readState(env: Env, conId: string, kind: UndoKind): Promis
     if (!r) return out;
     for (const c of CON_COLS) out['col.' + c] = r[c] ?? '';
     // Wie das Formular vergleichen: fehlende und explizite Standardwerte sind gleich.
-    for (const [k, v] of Object.entries(settingsOf({ settings: r.settings }))) if (!SECRET.test(k)) out['set.' + k] = v;
+    for (const [k, v] of Object.entries(settingsOf({ settings: r.settings }))) if (!SECRET.test(k) && k !== 'endMovedMs') out['set.' + k] = v;
   } else if (kind === 'reg') {
     const r = await env.DB.prepare('SELECT data FROM reg_settings WHERE con_id = ?').bind(conId).first<{ data: string }>();
     for (const [k, v] of Object.entries(parse(r?.data))) if (!SECRET.test(k)) out['reg.' + k] = v;
@@ -102,18 +103,18 @@ async function writeState(env: Env, conId: string, kind: UndoKind, part: State) 
 /** Bezeichnung eines Teils für Rückfragen und die Anzeige. */
 const LABEL: Record<string, string> = {
   'col.name': 'Name der Con', 'col.subtitle': 'Untertitel', 'col.first_day': 'Erster Tag', 'col.last_day': 'Letzter Tag', 'col.start_time': 'Beginn', 'col.end_time': 'Ende',
-  'set.essen': 'Essenszeiten', 'set.mealPlan': 'Essensplan', 'set.menu': 'Speiseplan', 'set.modules': 'Module', 'set.quickPicks': 'Schnellauswahl',
+  'set.essen': 'Essenszeiten', 'set.mealPlan': 'Essensplan', 'set.menu': 'Speiseplan', 'set.mealCount': 'Zählung der Küche', 'set.modules': 'Module', 'set.quickPicks': 'Schnellauswahl',
   'set.tableFields': 'Felder beim Tisch eröffnen', 'set.look': 'Aussehen', 'set.boardClosed': 'Pinnwand nur für Angemeldete', 'set.printContact': 'Ansprechpersonen (Aushang)', rooms: 'Raumliste', spots: 'Tischliste',
 };
-const REG_PART: Record<string, string> = { meals: 'Verpflegung', prices: 'Preise', tariffs: 'Tarife', admission: 'Zusage', questions: 'Eigene Fragen', texts: 'Texte', mails: 'Mailtexte' };
+const REG_PART: Record<string, string> = { meals: 'Verpflegung', prices: 'Preise', tariffs: 'Tarife', admission: 'Zusage', questions: 'Eigene Fragen', texts: 'Texte', mails: 'Mailtexte', privacyStand: 'Stand des Datenschutztextes' };
 /** Bezeichnung wie in der Verwaltung; unbekannte Einstellungen allgemein (nie interne Schlüssel zeigen). */
 export const partLabel = (k: string) => LABEL[k]
   || (k.startsWith('reg.') ? 'Anmeldung: ' + (REG_PART[k.slice(4)] || REG_LABELS[k.slice(4)] || 'weitere Einstellung') : '')
   || (k.startsWith('set.') ? CON_LABELS[k.slice(4)] || 'Weitere Einstellung' : k);
 
-/** Diese Teile ändern nur Admins (wie beim Speichern) – also auch nur Admins stellen sie wieder her. */
-const ADMIN_ONLY = new Set(['set.modules', 'reg.genderDiverse', 'reg.roommateWish', 'reg.askGender', 'reg.askSmoker']);
-const adminOnly = (u: Undo) => Object.keys(u.before || {}).some(k => ADMIN_ONLY.has(k));
+/** Diese Teile ändern nur Admins (wie beim Speichern) – also auch nur Admins stellen sie wieder her: alles zur Anmeldung, Eckdaten und Aussehen der Con, Module, Rechnungen. */
+const ADMIN_ONLY = /^(reg|col)\.|^set\.(modules|theme|look|logoUrl|faviconUrl|place|rechnung.*|invoice.*)$/;
+const adminOnly = (u: Undo) => Object.keys(u.before || {}).some(k => ADMIN_ONLY.test(k));
 /** Jetziger Wert für die Rückfrage (nur einfache Werte; Listen und Gruppen nur mit Namen). */
 const nowText = (v: unknown): string => {
   if (v === true) return 'an'; if (v === false) return 'aus';
@@ -132,14 +133,16 @@ export async function listHistory(req: Request, env: Env, con: ConRow) {
   return json({ entries: rows.map(r => {
     const u = parse(r.undo) as unknown as Undo;
     // gespeichert ist Deutsch; übersetzt wird beim Abrufen (Namen von Orga-Links und Texte in „…“ bleiben, wie sie sind)
-    return { id: r.id, ms: r.ms, actor: t(r.actor, lang), actorKind: r.actor_kind, area: r.area, action: t(r.action, lang),
+    // Demo: keine Namen echter Admins
+    const name = isDemo(env) && r.actor_kind === 'admin' && r.actor !== DEMO_USER ? 'Admin' : r.actor;
+    return { id: r.id, ms: r.ms, actor: t(name, lang), actorKind: r.actor_kind, area: r.area, action: t(r.action, lang),
       detail: (r.detail || '').split('\n').map(l => detailLine(l, lang)).join('\n'), restoredMs: r.restored_ms,
       parts: [...new Set(Object.keys(u.before || {}).map(k => t(partLabel(k), lang)))], canRestore: who.admin || !adminOnly(u) };
   }) });
 }
 
 /** POST orga/historie/wiederherstellen {id, force}: Teile auf „vorher“ zurücksetzen; geändert seitdem → 409 mit Rückfrage. */
-export async function restoreHistory(req: Request, env: Env, con: ConRow, log: (u: Undo, action: string) => Promise<void>) {
+export async function restoreHistory(req: Request, env: Env, con: ConRow, log: (u: Undo, action: string) => Promise<number>) {
   const who = await requireOrga(req, env, con);
   const b = await readBody(req), id = Number(b.id);
   const r = await env.DB.prepare('SELECT id, ms, action, undo FROM audit_log WHERE id = ? AND con_id = ? AND undo IS NOT NULL').bind(id, con.id)
@@ -148,7 +151,7 @@ export async function restoreHistory(req: Request, env: Env, con: ConRow, log: (
   const u = parse(r.undo) as unknown as Undo, now = await readState(env, con.id, u.kind);
   // Demo: Module umschalten ist dort gesperrt – auch nicht über den Umweg Wiederherstellen
   if (isDemo(env) && 'set.modules' in u.before) throw new ApiError(403, DEMO_BLOCKED_MSG, { demo: true });
-  if (adminOnly(u) && !who.admin) throw new ApiError(403, 'Diesen Eintrag stellt nur ein Admin wieder her (Module bzw. Fragen, über die ein Admin entscheidet).');
+  if (adminOnly(u) && !who.admin) throw new ApiError(403, 'Diesen Eintrag stellt nur ein Admin wieder her (Einrichtung der Con oder der Anmeldung).');
   const keys = Object.keys(u.before);
   const changed = keys.filter(k => stable(k in now ? now[k] : ABSENT) !== stable(u.after[k]));
   if (changed.length && b.force !== true) {
@@ -161,9 +164,23 @@ export async function restoreHistory(req: Request, env: Env, con: ConRow, log: (
   const target: State = { ...now };
   for (const k of keys) { if (isAbsent(u.before[k])) delete target[k]; else target[k] = u.before[k]; }
   const back = diffState(u.kind, now, target);
+  // Wiederherstellen eines früheren Zeitraums: für ein Ende in der Vergangenheit gilt dasselbe wie beim Speichern
+  let past = false;
+  if (u.kind === 'con' && ('col.last_day' in u.before || 'col.end_time' in u.before)) {
+    const day = String(u.before['col.last_day'] ?? con.last_day), time = String(u.before['col.end_time'] ?? con.end_time);
+    const oldEnd = zonedMs(con.last_day, con.end_time, con.time_zone), newEnd = zonedMs(day, time, con.time_zone);
+    const auto = Object.keys((settingsOf(con) as unknown as { autoPurge?: object }).autoPurge || {}).length > 0;
+    if (!who.admin && endTooSoon(oldEnd, newEnd, auto)) throw new ApiError(403, PAST_ADMIN_MSG);
+    past = movesIntoPast(oldEnd, newEnd);
+  }
   await writeState(env, con.id, u.kind, u.before);
+  if (past) await env.DB.prepare("UPDATE cons SET settings = json_set(COALESCE(NULLIF(settings, ''), '{}'), '$.endMovedMs', ?) WHERE id = ?").bind(Date.now(), con.id).run();
   await env.DB.prepare('UPDATE audit_log SET restored_ms = ? WHERE id = ?').bind(Date.now(), r.id).run();
   const when = new Date(r.ms).toLocaleString('de-DE', { timeZone: con.time_zone, day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
-  if (back) await log(back, 'Wiederhergestellt: ' + r.action + ' (vom ' + when + ')');
-  return json({ ok: true });
+  // id des neuen Eintrags: damit bietet die Verwaltung gleich „Rückgängig“ an (= diesen Eintrag wiederherstellen)
+  // eine Wiederherstellung zurücknehmen heißt „Rückgängig gemacht“ – kein „Wiederhergestellt: Wiederhergestellt: …“
+  const orig = /^Wiederhergestellt: (.*) \(vom [^)]*\)$/.exec(r.action)?.[1];
+  const title = orig != null ? 'Rückgängig gemacht: ' + orig : 'Wiederhergestellt: ' + r.action.replace(/^Rückgängig gemacht: /, '') + ' (vom ' + when + ')';
+  const undoId = back ? await log(back, title) : 0;
+  return json({ ok: true, undoId });
 }

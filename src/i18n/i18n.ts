@@ -5,34 +5,46 @@
  * Dieselbe Logik läuft im Browser (public/i18n.js); hier für Fehlermeldungen, Mails und Server-Seiten.
  */
 import type { Env } from '../env';
-import EN from './en.json';
+import { land } from '../land';
+// @ts-ignore – reines JavaScript-Modul, gemeinsam mit den Tests
+import { usDictionary } from '../../public/us-englisch.js';
+import BRITISH from './en.json';
 
 export type Lang = 'de' | 'en';
 export const LANGS: Lang[] = ['de', 'en'];
 export const isLang = (v: unknown): v is Lang => v === 'de' || v === 'en';
 
 type Pat = { re: RegExp; to: string; lit: string; keep: boolean[]; soft: boolean[] };
-let pats: Pat[] | null = null;
+// Zwei fertige Fassungen: britisch (Vorgabe) und – mit Land USA – amerikanisch. Je Anfrage gewählt, nie gemischt.
+type Book = { words: Record<string, string>; pats: Pat[] | null };
+const GB: Book = { words: BRITISH as Record<string, string>, pats: null };
+let US: Book | null = null;
+const book = (): Book => land() === 'US' ? (US ??= { words: usDictionary(BRITISH), pats: null }) : GB;
+/** Englisches Wörterbuch für das Land dieser Anfrage. */
+export const dictionary = (): Record<string, string> => book().words;
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function patterns(): Pat[] {
-  if (pats) return pats;
+  const b = book();
+  if (b.pats) return b.pats;
   // {*} = Teil wird mitübersetzt, {~} = Inhalt von Menschen (Name, Text der Orga) bleibt wie er ist
-  pats = Object.entries(EN as Record<string, string>).filter(([k]) => /\{[*~]\}/.test(k))
+  b.pats = Object.entries(b.words).filter(([k]) => /\{[*~]\}/.test(k))
     .sort((a, b) => b[0].replace(/\{[*~]\}/g, '').length - a[0].replace(/\{[*~]\}/g, '').length) // genaueste zuerst
     .map(([k, v]) => {
       const parts = k.split(/\{[*~]\}/), keep = (k.match(/\{[*~]\}/g) || []).map(x => x === '{~}');
       // „{*}“ in Anführungszeichen ist meist ein Name (Con, Spiel, Person): übersetzen, wenn möglich, aber nicht als deutscher Rest werten
       const soft = keep.map((x, j) => x || (parts[j].endsWith('„') && parts[j + 1].startsWith('“')));
-      return { re: new RegExp('^' + parts.map(esc).join('([\\s\\S]+?)') + '$'), to: v, lit: parts.reduce((a, b) => b.length > a.length ? b : a, ''), keep, soft };
+      // Lücke ganz am Ende darf leer sein („Noch keine Partie gestartet{*}“ passt auch ohne Zusatz)
+      const body = parts.map(esc).join('([\\s\\S]+?)'), tail = parts[parts.length - 1] === '' && parts.length > 1 ? body.replace(/\(\[\\s\\S\]\+\?\)$/, '([\\s\\S]*?)') : body;
+      return { re: new RegExp('^' + tail + '$'), to: v, lit: parts.reduce((a, b) => b.length > a.length ? b : a, ''), keep, soft };
     });
-  return pats;
+  return b.pats;
 }
 /** Unübersetzter deutscher Satzteil (kleingeschriebenes Funktionswort oder Wort mit Umlaut)? Dann passt das Muster nicht –
  *  lieber ganz deutsch als halb („Es fehlt ein Datenschutztext for die …“). Namen und Zahlen gelten als neutral. */
 const GERMAN = /(^|[\s(„"–-])(der|die|das|und|oder|nicht|ist|sind|ein|eine|einen|einem|dem|den|des|für|mit|von|vom|zu|zum|zur|bei|beim|auf|aus|nach|noch|nur|wird|werden|kann|bitte|hier|es|wir|du|dich|dir|ich|sie|er|dein|deine|wer|wie|wann|wo|als|auch|schon|gibt|fehlt|ab|bis|im|am|ohne|pro|jetzt|gerade|kein|keine|alle|neu|neue|offen|gesperrt|gelöscht|angemeldet|eingetragen|zugesagt|bezahlt|warten|wartet|z\. B\.)(?=$|[\s.,:;!?)“"–-])|(^|\s)[a-zäöüß]*[äöüß][a-zäöüß]*(?=$|[\s.,:;!?)“"])/;
 const residue = (orig: string, out: string) => out === orig && GERMAN.test(orig);
 function core(s: string, depth: number): string | undefined {
-  const hit = (EN as Record<string, string>)[s];
+  const hit = dictionary()[s];
   if (hit !== undefined) return hit;
   if (depth > 7 || !/[A-Za-zÄÖÜäöüß]/.test(s)) return undefined;
   for (const p of patterns()) {
@@ -69,9 +81,10 @@ export const dots = (orig: string, out: string) => out === orig ? out : out.repl
 /** Fester Text mit Lücken {*}, erst übersetzen, dann füllen – so bleiben Namen, Datumsangaben und Texte von Admins unberührt.
  *  tf('„{*}“ bringt {*} mit.', 'en', title, name) → '{name} is bringing “{title}”.' (Reihenfolge laut Wörterbuch {1}, {2} …) */
 export function tf(key: string, lang: Lang, ...args: (string | number)[]): string {
-  const to = lang === 'en' ? ((EN as Record<string, string>)[key] ?? key) : key;
+  const to = lang === 'en' ? (dictionary()[key] ?? key) : key;
   let i = 0;
-  return to.replace(/\{(\d+|\*)\}/g, (_, n) => String(args[n === '*' ? i++ : Number(n) - 1] ?? ''));
+  // Endet der Wert selbst mit einem Punkt („Cleo Cl.“), entfällt der Punkt der Vorlage dahinter
+  return to.replace(/\{(\d+|\*)\}(\.(?!\.))?/g, (_, n, dot = '') => { const v = String(args[n === '*' ? i++ : Number(n) - 1] ?? ''); return /\.\uE001?$/.test(v) ? v : v + dot; });
 }
 const WD_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WD_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -85,12 +98,33 @@ export function shortWhen(p: { date: string; d: number; mo: number; clock: strin
 const K0 = '\uE000', K1 = '\uE001';
 /** Markiert einen Inhalt (Name, Con-Name, Text der Orga), der in der Mail nicht übersetzt wird. */
 export const keep = (v: string | number) => K0 + String(v).replace(/[\uE000\uE001]/g, '') + K1;
-/** Mailtext in die Sprache bringen: Zeile für Zeile übersetzen, markierte Inhalte unverändert, Beträge englisch (€1,234.50). */
-export function mailT(text: string, lang: Lang): string {
+/** Zeitformat der Instanz (Admin: „Zeitformat“): 24 Stunden (Standard) oder 12 Stunden mit AM/PM. */
+export type TimeFormat = '24h' | '12h';
+export async function timeFormatOf(env: Env): Promise<TimeFormat> {
+  try {
+    const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'timeFormat'").first<{ value: string }>();
+    return r && JSON.parse(r.value) === '12h' ? '12h' : '24h';
+  } catch { return '24h'; }
+}
+/** Uhrzeiten auf 12 Stunden: „21:00 Uhr“ → „9:00 PM“, „12:30–13:15“ → „12:30 PM–1:15 PM“, „ab 18 Uhr“ → „ab 6 PM“.
+ *  Schon umgestellte Zeiten (mit AM/PM) bleiben, damit zweimal umstellen nichts ändert. Gleiche Regel wie public/i18n.js. */
+const EXAMPLE = /(z\.\s?B\.|e\.\s?g\.|[Zz]um Beispiel|[Ff]or example|\bwie|\blike)\s*[„"“(]?\s*$/;
+export function to12h(s: string): string {
+  const ap = (h: number) => (h < 12 ? 'AM' : 'PM'), h12 = (h: number) => h % 12 || 12;
+  // Beispiele für Eingabefelder („z. B. 14:30“) und „24:00“ (Eingaberegel) bleiben wie sie sind
+  const ex = (str: string, at: number) => EXAMPLE.test(str.slice(Math.max(0, at - 18), at));
+  return s.replace(/(^|[^\d:.])(\d{1,2}):(\d{2})(?![\d:])(?![\s\u00A0]*[AP]M\b)(?:\s*Uhr\b)?/g, (m, pre: string, h: string, mi: string, at: number, str: string) =>
+    +h > 23 || +mi > 59 || ex(str, at + pre.length) ? m : pre + h12(+h) + ':' + mi + '\u00A0' + ap(+h))
+    .replace(/(^|[^\d:.,])(\d{1,2})\s+Uhr\b/g, (m, pre: string, h: string, at: number, str: string) => +h > 23 || ex(str, at + pre.length) ? m : pre + h12(+h) + '\u00A0' + ap(+h));
+}
+/** Mailtext in die Sprache bringen: Zeile für Zeile übersetzen, markierte Inhalte unverändert, Beträge englisch (€1,234.50).
+ *  Mit time12 stehen erzeugte Uhrzeiten im 12-Stunden-Format (markierte Inhalte, z. B. Texte der Orga, bleiben wie geschrieben). */
+export function mailT(text: string, lang: Lang, time12 = false): string {
   const kept: string[] = [];
   let s = text.replace(/\uE000([\s\S]*?)\uE001/g, (_, x: string) => { kept.push(x); return K0 + (kept.length - 1) + K1; });
   if (lang === 'en') s = s.split('\n').map(l => /[A-Za-zÄÖÜäöüß]{2}/.test(l.replace(/\uE000\d+\uE001/g, '')) ? t(l, 'en') : l).join('\n')
-    .replace(/(\d{1,3}(?:\.\d{3})*),(\d{2})[\s\u00A0\u202F]€/g, (_, a: string, b: string) => '€' + a.replace(/\./g, ',') + '.' + b);
+    .replace(/(\d{1,3}(?:\.\d{3})*),(\d{2})[\s\u00A0\u202F]([€£$])/g, (_, a: string, b: string, unit: string) => unit + a.replace(/\./g, ',') + '.' + b);
+  if (time12) s = to12h(s);
   return s.replace(/\uE000(\d+)\uE001/g, (_, i: string) => kept[Number(i)] ?? '');
 }
 

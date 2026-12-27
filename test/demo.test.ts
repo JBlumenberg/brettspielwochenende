@@ -4,6 +4,7 @@ import { apiRouteKeys } from '../src/api';
 import { conRouteKeys } from '../src/conapi';
 import { MODULES } from '../src/modules';
 import { DEMO_API_ALLOWED, DEMO_API_BLOCKED, DEMO_CON_BLOCKED, demo } from '../src/demo/demo';
+import { DEMO_NO_MAIL_MSG, restoreThemeAfterDemo } from '../src/demo/demo-basis';
 import { DEMO_ORGA_KEY } from '../src/demo/daten';
 
 const call = async (path: string, body?: unknown, token?: string) => {
@@ -52,6 +53,18 @@ it('Demo-Modus: Besucher-Admin, Sperren, Postausgang, Demo-Daten und Zurücksetz
     expect((await call('admin/login', { username: 'demo-besuch', password: 'demo-ohne-passwort' })).status).toBe(403);
     expect((await call('admin/admins', undefined, owner)).data.admins.map((a: any) => a.username)).not.toContain('demo-besuch');
 
+    // Ein vor dem Demomodus aktivierter Turbo lässt sich nur noch ausschalten.
+    const path = 'admin/leistung';
+    await DB().prepare("INSERT INTO settings (key, value) VALUES ('turbo_until', '-1')").run();
+    expect((await call(path, { hours: 0 }, vis)).status).toBe(403);
+    expect((await call(path, { hours: 1 }, owner)).status).toBe(403);
+    expect((await call(path, undefined, owner)).data.unlimited).toBe(true);
+    expect((await call(path, { hours: 0 }, owner)).status).toBe(200);
+    for (const token of [owner, vis]) for (const hours of [1, 24, 336, 'unlimited']) {
+      expect((await call(path, { hours }, token)).status).toBe(403);
+    }
+    expect((await call(path, undefined, owner)).data).toMatchObject({ unlimited: false, until: 0 });
+
     // Gesperrt für Besucher, erlaubt für den echten Admin
     const blockedCalls: [string, unknown][] = [['cons/delete', { slug: 'alte-con' }], ['cons/status', { slug: 'alte-con', status: 'archived' }], ['admin/name', { instanceName: 'Kaputt' }],
       ['admin/password', { current: 'x', password: 'neues-passwort-42' }], ['admin/admins/add', { username: 'boese' }], ['admin/mail', { kind: 'smtp' }], ['admin/protokoll/einstellungen', { days: 1 }]];
@@ -71,10 +84,22 @@ it('Demo-Modus: Besucher-Admin, Sperren, Postausgang, Demo-Daten und Zurücksetz
     expect((await call('c/alte-con/orga/module', { modules: { pinnwand: false } }, vis)).status).toBe(403);
     // Erlaubt: Cons anlegen, Einstellungen ausprobieren
     expect((await call('cons', { name: 'Testcon', slug: 'test-demo', firstDay: day(3), lastDay: day(4), startTime: '10:00', endTime: '18:00' }, vis)).status).toBe(201);
-    expect((await call('c/alte-con/orga/rooms', { rooms: [{ name: 'Saal' }] }, vis)).status).toBe(200);
+    expect((await call('c/test-demo/orga/rooms', { rooms: [{ name: 'Saal' }] }, vis)).status).toBe(200);
     expect((await call('admin/name', { instanceName: 'Demo-Instanz' }, owner)).status).toBe(200);
     // Zurücksetzen nur durch den echten Admin
     expect((await call('demo/zuruecksetzen', {}, vis)).status).toBe(403);
+
+    // Farbschema der Startseite: Besucher dürfen es ausprobieren, Name/Währung/Sprache/Zeitformat/Impressum nur ansehen
+    const kept = async () => (await DB().prepare("SELECT value FROM settings WHERE key = 'demo_theme_before'").first<{ value: string }>())?.value;
+    expect((await call('admin/theme', { theme: 'hafen' }, owner)).status).toBe(200);
+    expect(await kept()).toBeUndefined();
+    expect((await call('admin/theme', { theme: 'quatsch' }, vis)).status).toBe(400);
+    expect(await kept()).toBeUndefined();
+    for (const theme of ['himmel-minze', '#aa3366', null]) expect((await call('admin/theme', { theme }, vis)).status).toBe(200);
+    expect(await kept()).toBe('"hafen"'); // die erste Wahl des echten Admins, nicht die der Besucher dazwischen
+    for (const [p, b] of [['admin/currency', { currency: 'USD' }], ['admin/sprache', { lang: 'en' }], ['admin/zeitformat', { timeFormat: '12h' }], ['admin/impressum', { text: 'x' }]] as [string, unknown][])
+      expect((await call(p, b, vis)).status, p).toBe(403);
+    expect((await call('admin/impressum', undefined, vis)).data).toMatchObject({ text: expect.stringMatching(/erfunden/), contact: 'kontakt@example.org' });
 
     // Mail: nie verschickt, sondern im Postausgang
     expect((await call('admin/mail/test', { to: 'jemand@example.com' }, vis)).status).toBe(200);
@@ -86,13 +111,24 @@ it('Demo-Modus: Besucher-Admin, Sperren, Postausgang, Demo-Daten und Zurücksetz
     const adminsBefore = (await DB().prepare('SELECT COUNT(*) AS n FROM admins').first<{ n: number }>())!.n;
     const z = await call('demo/zuruecksetzen', {}, owner);
     expect(z.status).toBe(200);
+    // Farben des echten Admins sind wieder da – auch „Automatisch“, wenn er nichts gewählt hatte
+    expect((await call('status')).data).toMatchObject({ theme: 'hafen', auto: false });
+    expect(await kept()).toBeUndefined();
+    await call('admin/theme', { theme: null }, owner); await call('admin/theme', { theme: 'petrol' }, vis);
+    expect(await kept()).toBe('null');
+    await DB().batch(restoreThemeAfterDemo(E));
+    expect((await call('status')).data.auto).toBe(true);
+    // Wählt der echte Admin selbst, gilt das und nichts Älteres kommt zurück
+    await call('admin/theme', { theme: 'himmel-minze' }, vis); await call('admin/theme', { theme: 'herbstlaub' }, owner);
+    await DB().batch(restoreThemeAfterDemo(E));
+    expect((await call('status')).data.theme).toBe('herbstlaub');
     const cons = (await call('cons', undefined, owner)).data.cons.map((c: any) => c.slug).sort();
-    expect(cons).toEqual(['demo', 'demo-sommer']);
+    expect(cons).toEqual(['demo', 'demo-sommer', 'demo-spieletag', 'demo-vor-zwei-jahren', 'demo-vorjahr']);
     // eine gesicherte Con-Vorlage aus der Demo-Con (Vorlagen von Besuchern räumt der Reset weg)
     expect((await call('admin/vorlagen', undefined, owner)).data.templates.map((t: any) => t.name)).toEqual(['Demo-Con (Vorlage)']);
-    // laufende Demo-Con (Stand jetzt) und zwei frühere, schon gelöschte Cons für den Vergleich
+    // laufende Demo-Con (Stand jetzt) und zwei frühere Cons (im Archiv, Daten gelöscht) für den Vergleich
     expect((await call('admin/kennzahlen', undefined, owner)).data.stats).toMatchObject([{ conName: 'Demo-Con', deleted: false },
-      { conName: 'Demo-Con (Vorjahr)', deleted: true, regs: { persons: 23 } }, { conName: 'Demo-Con (vor zwei Jahren)', deleted: true, regs: { persons: 19 } }]);
+      { conName: 'Demo-Con (Vorjahr)', deleted: false, regs: { persons: 23 } }, { conName: 'Demo-Con (vor zwei Jahren)', deleted: false, regs: { persons: 19 } }]);
     expect((await DB().prepare('SELECT COUNT(*) AS n FROM admins').first<{ n: number }>())!.n).toBe(adminsBefore);
     expect((await call('status')).data.instanceName).toBe('Demo-Instanz');
     // Postausgang nach dem Zurücksetzen: nur die Beispiel-Mail der Demo-Daten
@@ -105,6 +141,17 @@ it('Demo-Modus: Besucher-Admin, Sperren, Postausgang, Demo-Daten und Zurücksetz
     expect(b.con.firstDay <= day(0) && b.con.lastDay >= day(0), 'Tage ' + b.con.firstDay + ' ' + b.con.lastDay).toBe(true);
     expect(b.tables.length).toBeGreaterThan(15);
     expect(b.spots.length).toBe(11);
+    // Saal als Raumskizze mit senkrechtem Spieleregal; Tische der Skizze gehören zu den Tischen der Pinnwand
+    const saalId = b.rooms.find((r: any) => r.name === 'Saal').id;
+    expect(b.rooms.find((r: any) => r.name === 'Saal').planSketch).toBe(1);
+    const sk = JSON.parse((await DB().prepare('SELECT sketch FROM room_plans WHERE room_id = ?').bind(saalId).first<{ sketch: string }>())!.sketch);
+    expect(sk.items.find((i: any) => i.label === 'Spieleregal')).toMatchObject({ t: 'box', vertical: true });
+    expect(sk.items.filter((i: any) => i.t === 'table').map((i: any) => b.spots.find((s: any) => s.id === i.spot)?.name)).toEqual(['1', '2', 'Großer Tisch']);
+    expect(sk.items.filter((i: any) => i.t === 'door').length + sk.items.filter((i: any) => i.t === 'window').length).toBe(4);
+    // zeichnen ja, speichern nein (Demo-Sperre): Skizze lesen geht, speichern nicht
+    expect((await call('c/demo/orga/raumplan/skizze?raum=' + saalId, undefined, vis)).data.sketch.room.w).toBe(12);
+    const save = await call('c/demo/orga/raumplan/skizze', { raum: saalId, sketch: sk }, vis);
+    expect(save.status).toBe(403); expect(save.data.error).toMatch(/Demo/);
     expect(b.tables.some((t: any) => t.spot), 'spot').toBe(true);
     expect(b.tables.some((t: any) => t.multiDay), 'dauer').toBe(true);
     const g = (await call('c/demo/games')).data;
@@ -118,10 +165,14 @@ it('Demo-Modus: Besucher-Admin, Sperren, Postausgang, Demo-Daten und Zurücksetz
     const dec = await call('c/demo/orga/anmeldung/entscheiden', { decision: 'zusage', ids: [pend.id], subject: 'Zusage: {Con}', body: 'Hallo {Vorname},\n\ndu bist dabei.\n\n{Zahlung}' }, vis);
     expect(dec.status).toBe(200);
     expect((await call('demo/postausgang', undefined, vis)).data.mails.some((m: any) => /Zusage: Demo-Con/.test(m.subject)), 'zusage-mail ' + JSON.stringify(dec.data)).toBe(true);
+    // Wer sich anmeldet, erfährt an Ort und Stelle, dass keine Mail kommt – statt „kommt gleich ein Link“
+    expect((await call('c/demo/anmeldung')).data).toMatchObject({ demo: true });
+    for (const [p, b] of [['anmeldung/link', { email: 'niemand@example.org' }], ['einladung/link', { email: 'niemand@example.org' }], ['konto/vergessen', { username: 'niemand' }], ['pin-reset/request', { name: 'Niemand Hier' }]] as [string, unknown][])
+      expect((await call('c/demo/' + p, b)).data.message, p).toBe(DEMO_NO_MAIL_MSG);
 
     // Nächtliches Zurücksetzen: nicht vor 4 Uhr, nicht zweimal am Tag
     const three = [{ name: 'Saal' }, { name: 'Kaminzimmer' }, { name: 'Wintergarten' }];
-    expect((await call('c/demo/orga/rooms', { rooms: [...three, { name: 'Nur heute' }] }, vis)).status).toBe(200);
+    const neu = await call('c/demo/orga/rooms', { rooms: [...three, { name: 'Nur heute' }] }, vis); expect(neu.status, JSON.stringify(neu.data)).toBe(200);
     await demo.scheduled!(E);
     expect((await call('c/demo/board')).data.rooms.map((r: any) => r.name)).toContain('Nur heute'); // heute schon angelegt → nichts
     await DB().prepare("UPDATE settings SET value = ? WHERE key = 'demo_seeded'").bind(JSON.stringify({ at: 0, day: '2000-01-01' })).run();

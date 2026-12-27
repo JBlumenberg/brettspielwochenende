@@ -6,10 +6,15 @@ import type { ConRow } from './con';
  * Wirksam ist ein Modul nur, wenn auch alles an ist, was es braucht – „Anmeldung aus“ schaltet so z. B.
  * Zimmer, Konten, Einladungen und Rundmail mit aus, ohne deren eigene Einstellung zu ändern.
  * Daten bleiben beim Ausschalten erhalten; nach dem Wiedereinschalten ist alles wieder da.
+ * Ausnahme DEFAULT_OFF: Diese Module sind erst an, wenn jemand sie einschaltet (gespeichert wird dann { rechnung: true }) –
+ * so bleibt eine neue Funktion nach „Update holen“ bei bestehenden Cons aus.
  */
-export const MODULE_IDS = ['pinnwand', 'chat', 'spiele', 'wunschspiele', 'flohmarkt', 'statistik', 'spielpartner', 'anmeldung', 'zimmer', 'konten', 'einladungen', 'rundmail',
-  'essen', 'selbstversorger', 'rezepte', 'protokoll'] as const;
+export const MODULE_IDS = ['pinnwand', 'chat', 'spiele', 'wunschspiele', 'flohmarkt', 'statistik', 'spielpartner', 'programm', 'meinplan', 'schnellauswahl', 'raeume', 'anmeldung', 'zimmer', 'zahlung', 'konten', 'einladungen', 'rundmail',
+  'essen', 'selbstversorger', 'rezepte', 'rechnung', 'ausgaben', 'protokoll'] as const;
 export type ModuleId = typeof MODULE_IDS[number];
+/** Module, die ohne ausdrückliches Einschalten aus sind. */
+export const DEFAULT_OFF = new Set<ModuleId>(['rechnung', 'ausgaben']);
+const defaultOn = (id: ModuleId) => !DEFAULT_OFF.has(id);
 export interface ModuleInfo { id: ModuleId; area: string; title: string; ic: string; desc: string; needs: ModuleId[]; needsAny?: ModuleId[] }
 
 export const MODULE_INFO: ModuleInfo[] = [
@@ -27,12 +32,22 @@ export const MODULE_INFO: ModuleInfo[] = [
     desc: 'Was kam auf den Tisch, wie viele haben mitgespielt, wer mit wem – für alle sichtbar, besonders schön nach der Con.' },
   { id: 'spielpartner', area: 'Pinnwand', ic: '🤝', title: 'Spielpartner finden', needs: ['pinnwand'],
     desc: '„Ich suche eine Runde“: Zeit, Spielarten, Schwierigkeit, Regelerklärung. Die Pinnwand schlägt passende Tische vor; wer einen Tisch eröffnet hat, sieht die Suchenden (mit Anzeigenamen) und lädt sie ein.' },
+  { id: 'programm', area: 'Pinnwand', ic: '📅', title: 'Programm', needs: ['pinnwand'],
+    desc: 'Programmpunkte wie Begrüßung, Turniere oder Quiz – in den Infos, als kleine Banner zwischen den Tischen, in „Mein Plan“ und im Kalender. Aus: Wer kein festes Programm hat, sieht nichts davon.' },
+  { id: 'meinplan', area: 'Pinnwand', ic: '🗓️', title: 'Mein Plan & Kalender', needs: ['pinnwand'],
+    desc: '„Mein Plan“ auf der Pinnwand: eigene Partien, Warteliste, Essen und Programm auf einen Blick, auch offline, mit Kalender-Abo fürs Handy.' },
+  { id: 'schnellauswahl', area: 'Pinnwand', ic: '⚡', title: 'Schnellauswahl', needs: ['pinnwand'],
+    desc: 'Knöpfe beim Tisch eröffnen für Kneipenquiz, Clocktower, Fillergames, Werwölfe und eigene Spiele mit Standardwerten. Aus: Tische werden nur von Hand eingetragen.' },
+  { id: 'raeume', area: 'Pinnwand', ic: '🚪', title: 'Räume & Tische', needs: ['pinnwand'],
+    desc: 'Raum- und Tischliste beim Tisch eröffnen, Raumübersicht auf der Pinnwand, Tischaufsteller mit QR-Code, Raumpläne und Raumskizzen. Aus: Tische haben nur Spiel, Zeit und Plätze – genug für einen Spieleabend in einem Raum.' },
   { id: 'anmeldung', area: 'Anmeldung', ic: '📝', title: 'Anmeldung', needs: [],
     desc: 'Anmeldeformular mit Begleitpersonen, Plätzen, Warteliste, Preisen, Zahlung und Stornoregel; Anmeldungen bearbeiten, Ankunft abhaken, Listen und Namensschilder. Aus: Die Con nutzt nur die Pinnwand.' },
   { id: 'zimmer', area: 'Anmeldung', ic: '🛏️', title: 'Übernachtung & Zimmer', needs: ['anmeldung'],
     desc: 'Anmeldung mit Übernachtung: Zimmerarten, Belegung, Zimmerwahl und Zimmerplan, auf Wunsch automatisch verteilt. Aus: nur Tagesgäste.' },
+  { id: 'zahlung', area: 'Anmeldung', ic: '💶', title: 'Preise & Zahlung', needs: ['anmeldung'],
+    desc: 'Preise je Nacht oder Tag, mit und ohne Verpflegung, Tarife (z. B. Kinder, Mitglieder), Zahlungsinfo mit Verwendungszweck und QR-Code, „bezahlt“ abhaken oder mit dem Kontoauszug abgleichen, Stornoregel und Zahlungserinnerung. Aus: Die Teilnahme ist kostenlos – das Konto für die Pinnwand kommt schon mit der Zusage.' },
   { id: 'konten', area: 'Anmeldung', ic: '🪪', title: 'Teilnehmer-Konten', needs: ['anmeldung', 'pinnwand'],
-    desc: 'Wer bezahlt hat, bekommt Benutzername und Passwort für die Pinnwand – dann kann die Pinnwand nur für Angemeldete offen sein. Gilt für künftige Cons weiter.' },
+    desc: 'Wer bezahlt hat – ohne „Preise & Zahlung“ schon mit der Zusage –, bekommt per Mail einen Link, der direkt an der Pinnwand anmeldet. Dann kann die Pinnwand nur für Angemeldete offen sein. Gilt für künftige Cons weiter.' },
   { id: 'einladungen', area: 'Kommunikation', ic: '✉️', title: 'Einladungen', needs: ['anmeldung'],
     desc: 'Frühere Teilnehmende (mit Einwilligung) oder neue Leute einladen; Einladungscon „nur mit Einladung“ bzw. „erst Einladung, dann alle“ mit Erinnerung.' },
   { id: 'rundmail', area: 'Kommunikation', ic: '📨', title: 'Rundmail', needs: ['anmeldung'],
@@ -43,6 +58,10 @@ export const MODULE_INFO: ModuleInfo[] = [
     desc: 'Für Selbstversorger-Cons: wer kocht oder bestellt je Mahlzeit, Rezepte, Einkaufsliste und Kochplan zum Drucken.' },
   { id: 'rezepte', area: 'Essen', ic: '📖', title: 'Rezeptsammlung', needs: ['selbstversorger'],
     desc: 'Rezeptvorlagen und eigene Rezepte mit Allergenen und kleiner Kochanleitung, direkt in „Kochen & Einkaufen“ übernehmen.' },
+  { id: 'rechnung', area: 'Anmeldung', ic: '🧾', title: 'Rechnungen', needs: ['zahlung'],
+    desc: 'Ordentliche Rechnungen als PDF (deutsch, englisch für Großbritannien oder USA): fortlaufend nummeriert, mit Steuerhinweis, ansehen, drucken, per Mail verschicken und stornieren. Rechnungen bleiben unveränderlich erhalten. Aus (Standard): keine Rechnungen. Keine Steuerberatung – bitte Angaben selbst prüfen.' },
+  { id: 'ausgaben', area: 'Verwaltung', ic: '💶', title: 'Ausgaben', needs: [],
+    desc: 'Kosten im Blick behalten, auch bei privaten Cons. Nur Admins. Unabhängig von Anmeldung und Rechnungen. Beim Ausschalten bleiben Ausgaben und Belege im Finanzexport erhalten.' },
   { id: 'protokoll', area: 'Verwaltung', ic: '📜', title: 'Protokoll', needs: [],
     desc: 'Wer hat wann was geändert – Admins, Orga-Links und System. Nur Admins sehen es. Aus: Änderungen an dieser Con werden nicht protokolliert.' },
 ];
@@ -53,7 +72,7 @@ export const isModuleId = (v: unknown): v is ModuleId => typeof v === 'string' &
 export function moduleChoice(con: Pick<ConRow, 'settings'>): Record<ModuleId, boolean> {
   let m: Record<string, unknown> = {};
   try { const s = JSON.parse(con.settings || '{}'); if (s.modules && typeof s.modules === 'object') m = s.modules; } catch { /* alles an */ }
-  return Object.fromEntries(MODULE_IDS.map(id => [id, m[id] !== false])) as Record<ModuleId, boolean>;
+  return Object.fromEntries(MODULE_IDS.map(id => [id, defaultOn(id) ? m[id] !== false : m[id] === true])) as Record<ModuleId, boolean>;
 }
 /** Wirksam an: selbst an und alles, was es braucht, ebenfalls wirksam an. */
 export function effective(choice: Record<ModuleId, boolean>): Record<ModuleId, boolean> {
@@ -69,9 +88,29 @@ export function effective(choice: Record<ModuleId, boolean>): Record<ModuleId, b
   for (const id of MODULE_IDS) on(id);
   return out;
 }
+/** Auswahl aus einer Anfrage (Modul → an/aus; fehlt = Standard). Ergebnis: nur die Abweichungen vom Standard (so wird
+ *  gespeichert: ausgeschaltete Standard-Module als false, eingeschaltete DEFAULT_OFF-Module als true) und ob
+ *  mindestens Pinnwand oder Anmeldung wirksam an bleibt. Unbekannte Schlüssel zählen nicht. */
+export function choiceFromInput(raw: Record<string, unknown>): { off: Record<string, boolean>; ok: boolean } {
+  const choice = Object.fromEntries(MODULE_IDS.map(id => [id, defaultOn(id) ? raw[id] !== false : raw[id] === true])) as Record<ModuleId, boolean>;
+  const active = effective(choice);
+  return { off: deviations(choice), ok: active.pinnwand || active.anmeldung };
+}
+/** Was von der Voreinstellung abweicht – das wird in cons.settings.modules gespeichert. */
+export const deviations = (choice: Record<ModuleId, boolean>): Record<string, boolean> =>
+  Object.fromEntries(MODULE_IDS.filter(id => choice[id] !== defaultOn(id)).map(id => [id, choice[id]]));
 /** Wirksame Module einer Con (zum Prüfen, Ausblenden und für die Pinnwand-Daten). */
 export const modulesOf = (con: Pick<ConRow, 'settings'>) => effective(moduleChoice(con));
 export const moduleOn = (con: Pick<ConRow, 'settings'>, id: ModuleId) => modulesOf(con)[id];
+/**
+ * SQL: Zahlung erledigt – bezahlt, kostenlos, oder die Con nutzt „Preise & Zahlung“ nicht (dann zählt schon die Zusage;
+ * auch für Anmeldungen, die noch aus der Zeit mit Preisen einen Betrag haben). r = Kürzel der Tabelle registrations mit Punkt, z. B. 'g.'.
+ */
+export const paidOkSql = (r: string) => `(${r}paid_ms IS NOT NULL OR COALESCE(${r}amount_override, ${r}amount) = 0
+  OR (SELECT json_extract(COALESCE(NULLIF(pc.settings, ''), '{}'), '$.modules.zahlung') FROM cons pc WHERE pc.id = ${r}con_id) = 0)`;
+/** Dasselbe für eine geladene Anmeldung. */
+export const paidOk = (con: Pick<ConRow, 'settings'>, g: { paid_ms: number | null; amount: number; amount_override: number | null }) =>
+  g.paid_ms !== null || (g.amount_override ?? g.amount) === 0 || !modulesOf(con).zahlung;
 
 /**
  * Zu welchem Modul gehört eine Adresse der Con (/api/c/<kürzel>/<rest>)? null = Kern (immer erreichbar):
@@ -88,11 +127,15 @@ const ROUTES: [RegExp, ModuleId][] = [
   [/^stats$/, 'statistik'],
   [/^runde(\/|$)/, 'spielpartner'],
   [/^orga\/historie(\/|$)/, 'protokoll'],
-  [/^(raumplan|orga\/raumplan)\//, 'pinnwand'],
+  [/^(raumplan|orga\/raumplan)\//, 'raeume'],
+  [/^(orga\/rooms|orga\/tische)(\/|$)/, 'raeume'], // orga/qr bleibt Pinnwand: auch der Aushang braucht QR-Codes
+  [/^orga\/programm(\/|$)/, 'programm'],
+  [/^orga\/schnellauswahl(\/|$)/, 'schnellauswahl'],
+  [/^plan(\/|$)/, 'meinplan'],
   // Essen
   [/^orga\/(kochen)(\/|$)/, 'selbstversorger'],
   [/^orga\/rezeptsammlung(\/|$)/, 'rezepte'],
-  [/^(meals|orga\/meals|orga\/mealpolls|orga\/kueche|orga\/essensfragen)(\/|$)/, 'essen'],
+  [/^(kueche|meals|orga\/meals|orga\/mealpolls|orga\/kueche|orga\/essensfragen)(\/|$)/, 'essen'],
   // Konten (Pinnwand-Zugang aus der Anmeldung)
   [/^(konto\/|anmeldung\/pinnwand$|orga\/anmeldung\/zugang-alle$|orga\/anmeldung\/reg\/[0-9a-f-]{36}\/zugang$|orga\/anmeldung\/person\/[0-9a-f-]{36}\/zugang-zuruecksetzen$)/, 'konten'],
   // Zimmer
@@ -101,6 +144,9 @@ const ROUTES: [RegExp, ModuleId][] = [
   // Einladungen, Rundmail
   [/^(orga\/einladungen|einladung)(\/|$)/, 'einladungen'],
   [/^orga\/rundmail(\/|$)/, 'rundmail'],
+  // Rechnungen
+  [/^(orga\/rechnungen|anmeldung\/rechnung)(\/|$)/, 'rechnung'],
+  [/^orga\/ausgaben(\/|$)/, 'ausgaben'],
   // Anmeldung (GET orga/anmeldung ist Kern: Stand für die Verwaltung)
   [/^(anmeldung|orga\/anmeldung\/.+)(\/|$)/, 'anmeldung'],
   // Pinnwand

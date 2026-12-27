@@ -27,6 +27,7 @@ it('Protokoll: wer was wann, Einzelheiten, keine Geheimnisse, nur Admins, System
   L = (await log()).data;
   const set = L.entries.find((e: any) => e.action === 'Einstellungen der Anmeldung gespeichert');
   expect(set).toMatchObject({ actor: 'flo', area: 'Anmeldung', conName: 'Log 27' });
+  expect(set.detail).not.toMatch(/(.+) → \1$/m); // z. B. „IBAN: leer → leer“ ist keine Änderung
   expect(set.detail).toMatch(/Anmeldung ist offen: aus → an/);
   expect(set.detail).toMatch(/Übernachtung: an → aus/);
   expect(set.detail).toMatch(/Preis Tagesgast: 0,00 € → 15,00 €/);
@@ -40,10 +41,11 @@ it('Protokoll: wer was wann, Einzelheiten, keine Geheimnisse, nur Admins, System
   // Orga-Link: mit Namen im Protokoll; sieht das Protokoll nicht
   const key = (await call(C + 'orga/keys', { label: 'Helfer Küche' }, T)).data.key;
   const orga = (await call(C + 'orga/login', { key })).data.token;
-  await call(C + 'orga/anmeldung/einstellungen', { enabled: true, dayGuests: true, overnight: false, meals: { offered: false }, admission: 'auto', prices: { dayGuest: 1500 }, closesAt: day(30) + ' 18:00' }, { token: orga });
+  await call(C + 'orga/anmeldung/einstellungen', { enabled: true, dayGuests: true, overnight: false, meals: { offered: false }, admission: 'auto', prices: { dayGuest: 1500 }, closesAt: day(30) + ' 18:00' }, T);
+  await call(C + 'orga/rooms', { rooms: [{ name: 'Saal' }] }, { token: orga });
   L = (await log()).data;
   expect(L.entries[0]).toMatchObject({ actorKind: 'orga', actor: 'Orga-Link „Helfer Küche“' });
-  expect(L.entries[0].detail).toMatch(/Anmeldeschluss: leer → \d{1,2}\.\d{1,2}\.20\d\d, 18:00 Uhr/);
+  expect(L.entries[1].detail).toMatch(/Anmeldeschluss: leer → \d{1,2}\.\d{1,2}\.20\d\d, 18:00 Uhr/);
   expect(L.entries.some((e: any) => e.action === 'Orga-Link erstellt: „Helfer Küche“')).toBe(true);
   expect((await log('', orga)).status).toBe(401);
 

@@ -6,9 +6,27 @@ import type { MailCfg } from '../mailsend';
  * Eingeschaltet nur über das Cloudflare-Secret DEMO_MODE auf der Demo-Instanz. Auf allen anderen Instanzen ist nichts davon aktiv.
  */
 /** Antwort auf gesperrte Aktionen in der Demo. */
+/** Statt „gleich kommt ein Link“: In der Demo geht keine Mail raus – wer sie ausprobiert, soll nicht darauf warten. */
+export const DEMO_NO_MAIL_MSG = 'Demo: Es wird keine Mail verschickt. Als Demo-Admin siehst du oben im Postausgang, was verschickt worden wäre.';
+export const mailMsg = (env: Env, msg: string) => isDemo(env) ? DEMO_NO_MAIL_MSG : msg;
 export const DEMO_BLOCKED_MSG = 'Das geht in der Demo nicht – hier soll nichts kaputtgehen. In deiner eigenen Con-Verwaltung funktioniert es.';
 
+/** Benutzername des Besucher-Admins in der Demo. */
+export const DEMO_USER = 'demo-besuch';
 export const isDemo = (env: Env) => /^(1|an|ja|true|on)$/i.test(String(env.DEMO_MODE ?? '').trim());
+
+/** Farbschema der Startseite: Besucher dürfen es ausprobieren. Die Wahl des echten Admins wird dabei gemerkt und kommt beim Zurücksetzen wieder. */
+const THEME_KEPT = 'demo_theme_before'; // gemerkter Wert (JSON) bzw. null = „Automatisch“
+export async function keepThemeForDemo(env: Env, visitor: boolean) {
+  // Nur beim ersten Mal merken; wählt der echte Admin selbst, gilt seine neue Wahl und das Gemerkte entfällt
+  await env.DB.prepare(visitor ? "INSERT OR IGNORE INTO settings (key, value) SELECT ?, COALESCE((SELECT value FROM settings WHERE key = 'theme'), 'null')"
+    : 'DELETE FROM settings WHERE key = ?').bind(THEME_KEPT).run();
+}
+export const restoreThemeAfterDemo = (env: Env) => [
+  env.DB.prepare("DELETE FROM settings WHERE key = 'theme' AND EXISTS (SELECT 1 FROM settings WHERE key = ?)").bind(THEME_KEPT),
+  env.DB.prepare("INSERT INTO settings (key, value) SELECT 'theme', value FROM settings WHERE key = ? AND value != 'null'").bind(THEME_KEPT),
+  env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(THEME_KEPT),
+];
 
 /** Versandweg im Demo-Modus: die App hält den Versand für eingerichtet, verschickt wird aber nichts (siehe demoOutbox). */
 export const DEMO_MAIL: MailCfg = { kind: 'appsscript', perDay: 500, url: 'https://demo.invalid/', secret: 'demo' };

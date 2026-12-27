@@ -1,7 +1,9 @@
 import type { Env } from '../../env';
+import { onceId } from '../../folge';
 import { ApiError, json, readBody } from '../../http';
 import { type ConRow, bump, orgaOf, personOf } from '../../con';
 import { line, multiline, nameKey } from '../../rules';
+import { currency, symbol } from '../../currency';
 
 /**
  * Con-Flohmarkt: Angebote (Spiele zum Verkauf) und Nachrichten zwischen Verkäufer und Interessenten.
@@ -14,10 +16,12 @@ const MAX_ITEMS = 40, MAX_MSG_DAY = 200;
 
 interface Item { id: string; con_id: string; seller_id: string; title: string; price: string; condition: string; note: string; status: string; buyer_id: string | null; created_ms: number; updated_ms: number; }
 
+/** Nur eine Zahl eingetippt („25“): Währung ergänzen. Alles andere („VB 15 €“, „Tausch“) bleibt, wie es ist. */
+const priceText = (p: string) => !/^\d{1,5}([.,]\d{1,2})?$/.test(p) ? p : currency() === 'EUR' ? p + ' ' + symbol() : symbol() + p;
 function itemInput(b: Record<string, unknown>) {
   const condition = String(b.condition ?? '').trim();
   if (condition && !CONDITIONS.includes(condition)) fail(400, 'Bitte einen Zustand aus der Liste wählen.');
-  return { title: line(b.title, 100, 'den Namen des Spiels'), price: line(b.price, 20, 'einen Preis', false), condition, note: multiline(b.note, 300) };
+  return { title: line(b.title, 100, 'den Namen des Spiels'), price: priceText(line(b.price, 20, 'einen Preis', false)), condition, note: multiline(b.note, 300) };
 }
 async function loadItem(env: Env, con: ConRow, id: string) {
   const i = await env.DB.prepare('SELECT * FROM market_items WHERE id = ? AND con_id = ?').bind(id, con.id).first<Item>();
@@ -34,15 +38,17 @@ export async function listMarket(_req: Request, env: Env, con: ConRow) {
 }
 
 export async function addItem(req: Request, env: Env, con: ConRow) {
-  const p = (await personOf(req, env, con))!, x = itemInput(await readBody(req));
+  const p = (await personOf(req, env, con))!, b = await readBody(req), x = itemInput(b);
+  const id = await onceId(b.once, con.id, p.id), known = () => env.DB.prepare('SELECT 1 AS ok FROM market_items WHERE id = ? AND con_id = ? AND seller_id = ?').bind(id, con.id, p.id).first();
+  if (b.once && await known()) return json({ ok: true, id }); // derselbe Vorgang noch einmal: nichts doppelt anlegen
   const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM market_items WHERE con_id = ? AND seller_id = ?').bind(con.id, p.id).first<{ n: number }>();
   if ((n?.n || 0) >= MAX_ITEMS) fail(409, 'Du hast schon ' + MAX_ITEMS + ' Angebote eingestellt.');
-  const id = crypto.randomUUID(), now = Date.now();
-  await env.DB.batch([
+  const now = Date.now();
+  try { await env.DB.batch([
     env.DB.prepare('INSERT INTO market_items (id, con_id, seller_id, title, price, condition, note, status, created_ms, updated_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, con.id, p.id, x.title, x.price, x.condition, x.note, 'available', now, now),
     bump(env, con.id),
-  ]);
+  ]); } catch (e) { if (!(b.once && /UNIQUE.*market_items\.id/i.test(String((e as Error)?.message)) && await known())) throw e; }
   return json({ ok: true, id }, 201);
 }
 
@@ -104,14 +110,14 @@ export async function sendMessage(req: Request, env: Env, con: ConRow, id: strin
 export async function inbox(req: Request, env: Env, con: ConRow) {
   const p = (await personOf(req, env, con))!;
   const { results } = await env.DB.prepare(
-    `SELECT mm.item_id, mm.buyer_id, mm.from_id, mm.text, mm.created_ms, mm.read_ms,
+    `SELECT mm.id, mm.item_id, mm.buyer_id, mm.from_id, mm.text, mm.created_ms, mm.read_ms,
             mi.title, mi.price, mi.status, mi.seller_id, mi.buyer_id AS reserved_for,
             s.name AS seller_name, s.nickname AS seller_nick, b.name AS buyer_name, b.nickname AS buyer_nick
      FROM market_messages mm JOIN market_items mi ON mi.id = mm.item_id
      JOIN people s ON s.id = mi.seller_id JOIN people b ON b.id = mm.buyer_id
      WHERE mi.con_id = ? AND (mm.buyer_id = ?2 OR mi.seller_id = ?2)
      ORDER BY mm.created_ms`).bind(con.id, p.id).all<{
-       item_id: string; buyer_id: string; from_id: string; text: string; created_ms: number; read_ms: number | null; title: string; price: string; status: string;
+       id: string; item_id: string; buyer_id: string; from_id: string; text: string; created_ms: number; read_ms: number | null; title: string; price: string; status: string;
        seller_id: string; reserved_for: string | null; seller_name: string; seller_nick: string; buyer_name: string; buyer_nick: string }>();
   const threads = new Map<string, any>();
   for (const r of results) {
@@ -123,7 +129,7 @@ export async function inbox(req: Request, env: Env, con: ConRow) {
       messages: [], unread: 0, lastMs: 0,
     });
     const t = threads.get(key);
-    t.messages.push({ mine: r.from_id === p.id, text: r.text, atMs: r.created_ms });
+    t.messages.push({ id: r.id, mine: r.from_id === p.id, text: r.text, atMs: r.created_ms });
     if (r.from_id !== p.id && !r.read_ms) t.unread++;
     t.lastMs = r.created_ms;
   }

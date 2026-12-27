@@ -1,6 +1,7 @@
 import type { Env } from '../../env';
 import { ApiError, json, readBody } from '../../http';
 import { type ConRow, bump, range, requireOrga, settingsOf } from '../../con';
+import { mealPlanOf } from '../essen/plan';
 import { boardNameOf, nameModeOf } from '../../names';
 import { line } from '../../rules';
 import { UNITS, parseItems, parseSteps } from '../rezepte/recipes';
@@ -75,6 +76,9 @@ export function setEntryStmts(env: Env, con: ConRow, who: string, name: string, 
   return [env.DB.prepare(`INSERT INTO cook_entries (id, con_id, day, meal, kind, who, name, text, team, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT (con_id, day, meal, kind, who) DO UPDATE SET name = excluded.name, text = excluded.text`).bind(crypto.randomUUID(), con.id, day, meal, kind, who, name, text, Date.now())];
 }
+/** Anmeldung wird gelöscht: Koch- und Bestellangaben ihrer Personen mit (vor dem Löschen der Personen ausführen). */
+export const deleteCookStmt = (env: Env, conId: string, regId: string) =>
+  env.DB.prepare("DELETE FROM cook_entries WHERE con_id = ?1 AND who IN (SELECT 'r:' || id FROM registrants WHERE registration_id = ?2)").bind(conId, regId);
 /** Text zum Kochen/Bestellen: leer heißt „mache mit, ohne Angabe“. */
 export const offerText = (v: unknown) => line(v, 120, 'was du kochst bzw. bestellst', false);
 
@@ -86,17 +90,19 @@ const recipeOut = (r: Recipe) => { const items = JSON.parse(r.items || '[]');
 
 export async function cookingOverview(req: Request, env: Env, con: ConRow) {
   await requireOrga(req, env, con);
-  const cs = cookSettings(con), plan = (settingsOf(con) as unknown as { mealPlan?: Record<string, string[]> | null }).mealPlan || null;
+  return json(await cookingData(env, con));
+}
+export async function cookingData(env: Env, con: ConRow) {
+  const cs = cookSettings(con), plan = mealPlanOf(con);
   const es = await entriesOf(env, con, cs);
   const recipes = (await env.DB.prepare('SELECT * FROM cook_recipes WHERE con_id = ? ORDER BY day, meal, sort, created_ms').bind(con.id).all<Recipe>()).results;
-  const slots = range(con).days.flatMap(d => COOK_MEALS.filter(m => !plan || (plan[d.date] || []).includes(m)).map(m => {
+  const slots = range(con).days.flatMap(d => COOK_MEALS.filter(m => (plan[d.date] || []).includes(m)).map(m => {
     const mode = modeOf(cs, d.date, m)!;
     return { day: d.date, meal: m, mode, note: cs.notes[d.date]?.[m] || '',
       cooks: es.filter(e => e.day === d.date && e.meal === m && e.kind === 'kochen').map(e => ({ id: e.id, name: e.name, text: e.text, team: !!e.team, source: e.who.slice(0, 1) })),
       orders: es.filter(e => e.day === d.date && e.meal === m && e.kind === 'bestellen').map(e => ({ id: e.id, name: e.name, text: e.text, source: e.who.slice(0, 1) })) };
   }));
-  return json({ selfCater: cs.selfCater, slots, units: UNITS,
-    recipes: recipes.map(recipeOut) });
+  return { selfCater: cs.selfCater, slots, units: UNITS, recipes: recipes.map(recipeOut) };
 }
 interface TeamPerson { id: string; first_name: string; last_name: string; nickname: string; board_name: string | null }
 function confirmedTeamPeople(env: Env, con: ConRow, ids: string[] | null = null) {

@@ -3,6 +3,7 @@ import { ApiError, json, readBody } from './http';
 import { line } from './rules';
 import { datePlus, zonedMs, zonedParts } from './tz';
 import { defaultRegSettings } from './module/anmeldung/registration';
+import { backupTermText } from './sicherung-texte';
 
 /**
  * Con-Vorlagen (Plan 9): Einstellungen einer Con als Schnappschuss – ohne Personen, Anmeldungen, Mails, Nachrichten.
@@ -21,8 +22,8 @@ export interface Snapshot {
 export interface Change { what: string; name?: string; from: string; to: string }
 
 /** Diese Con-Einstellungen kommen mit (Termine darin werden verschoben); Personen, Zeitstempel und „bewusst aktiv“ nicht. */
-const KEEP = ['signupOnlyDuring', 'logoUrl', 'faviconUrl', 'theme', 'tableFields', 'nameMode', 'quickPicks', 'modules', 'boardClosed',
-  'tablesFrom', 'essen', 'mealPlan', 'menu', 'selfCater', 'mealModes', 'mealNotes', 'autoPurge', 'printContact'] as const;
+const KEEP = ['signupOnlyDuring', 'place', 'logoUrl', 'faviconUrl', 'theme', 'tableFields', 'mealTimeMode', 'nameMode', 'quickPicks', 'modules', 'boardClosed',
+  'tablesFrom', 'essen', 'mealPlan', 'mealCount', 'menu', 'selfCater', 'mealModes', 'mealNotes', 'autoPurge', 'printContact'] as const;
 /** Einstellungen mit dem Datum als Schlüssel ({'2027-11-25': …}) */
 const DAY_MAPS = ['essen', 'mealPlan', 'menu', 'mealModes', 'mealNotes'] as const;
 /** Termine der Anmeldung („JJJJ-MM-TT HH:MM“) mit ihrer Beschriftung für die Vorschau */
@@ -105,9 +106,10 @@ export function shiftSnapshot(snap: Snapshot, firstDay: string, lastDay: string,
     const np = { ...p, active: p.signup ? p.active : 0, open_from_ms: ms(p.open_from_ms), edit_until_ms: ms(p.edit_until_ms), slots: keep };
     out.polls.push(np);
     const first = p.slots.reduce((a: Row | null, x) => !a || x.deadline_ms < a.deadline_ms ? x : a, null);
-    if (first) changes.push({ what: 'Essensabfrage', name: p.title, from: stampTxt(first.deadline_ms, snap.tz), to: stampTxt(ms(first.deadline_ms) as number, tz) });
-    if (p.open_from_ms > 0) changes.push({ what: 'Essensabfrage sichtbar ab', name: p.title, from: stampTxt(p.open_from_ms, snap.tz), to: stampTxt(np.open_from_ms as number, tz) });
-    if (p.edit_until_ms) changes.push({ what: 'Essensabfrage: Ändern bis', name: p.title, from: stampTxt(p.edit_until_ms, snap.tz), to: stampTxt(np.edit_until_ms as number, tz) });
+    // Die Essensfrage der Anmeldung und eine Abfrage auf der Pinnwand können denselben Titel tragen: in der Vorschau getrennt benennen
+    if (first) changes.push({ what: p.signup ? 'Essensfrage der Anmeldung: Schluss' : 'Essensabfrage', name: p.title, from: stampTxt(first.deadline_ms, snap.tz), to: stampTxt(ms(first.deadline_ms) as number, tz) });
+    if (p.open_from_ms > 0) changes.push({ what: p.signup ? 'Essensfrage der Anmeldung: sichtbar ab' : 'Essensabfrage sichtbar ab', name: p.title, from: stampTxt(p.open_from_ms, snap.tz), to: stampTxt(np.open_from_ms as number, tz) });
+    if (p.edit_until_ms) changes.push({ what: p.signup ? 'Essensfrage der Anmeldung: Ändern bis' : 'Essensabfrage: Ändern bis', name: p.title, from: stampTxt(p.edit_until_ms, snap.tz), to: stampTxt(np.edit_until_ms as number, tz) });
   }
   // Programmpunkte: Tag und Uhrzeit wie bisher, nur um den Abstand verschoben
   out.programme = [];
@@ -134,7 +136,9 @@ export function applyStmts(env: Env, snap: Snapshot, conId: string, slug: string
       .bind(id(), conId, r.name, r.name_key, r.hint ?? '', r.sort ?? 0, String(s.room ?? ''), xy(s.x), xy(s.y)));
   }
   if (snap.reg) {
-    const reg = { ...snap.reg, enabled: false, refPrefix: defaultRegSettings({ slug }).refPrefix };
+    // Pauschalreise: Angaben bleiben als Hilfe, die Entscheidung und die Absage-Frist gelten aber je Con
+    const travel = snap.reg.travel && typeof snap.reg.travel === 'object' ? { ...snap.reg.travel, status: '', minUntil: '' } : undefined;
+    const reg = { ...snap.reg, ...(travel ? { travel } : {}), ...(typeof snap.reg.privacyText === 'string' ? { privacyText: backupTermText(snap.reg.privacyText) } : {}), enabled: false, refPrefix: defaultRegSettings({ slug }).refPrefix };
     out.push(env.DB.prepare('INSERT OR REPLACE INTO reg_settings (con_id, data, updated_ms) VALUES (?, ?, ?)').bind(conId, JSON.stringify(reg), now));
   }
   for (const t of snap.types) {
@@ -166,7 +170,7 @@ export async function templateSource(env: Env, from: string): Promise<Snapshot> 
 /* ---------- Gesicherte Vorlagen (Admin) ---------- */
 export async function listTemplates(env: Env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'con_template:%'").all<{ key: string; value: string }>();
-  const list = results.map(r => { const t = parse(r.value); return { id: r.key.slice(TPL.length), name: String(t.name || ''), from: String(t.from || ''), savedMs: Number(t.savedMs) || 0, firstDay: t.snap?.firstDay || '', lastDay: t.snap?.lastDay || '' }; });
+  const list = results.map(r => { const t = parse(r.value); return { id: r.key.slice(TPL.length), name: String(t.name || ''), from: String(t.from || ''), savedMs: Number(t.savedMs) || 0, firstDay: t.snap?.firstDay || '', lastDay: t.snap?.lastDay || '', place: t.snap?.settings?.place || '' }; });
   return json({ templates: list.sort((a, b) => a.name.localeCompare(b.name, 'de')) });
 }
 export async function saveTemplate(req: Request, env: Env, slug: string) {

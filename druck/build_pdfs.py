@@ -118,7 +118,7 @@ def apply_theme(origin, slug):
     if not m:
         return  # Grün: keine Überschreibung
     v = dict(re.findall(r'(--[\w-]+):(#[0-9a-fA-F]{6})', m.group(1)))
-    BASE = v['--brand']
+    BASE = v.get('--print') or v['--brand']  # Pastell: kräftigerer Ton, weil auf dem Kopf weiße Schrift steht
     GREEN, GREEN_SOFT, INK = HexColor(BASE), HexColor(v['--brand-soft']), v['--brand-ink']
     GREEN_DARK = HexColor(mix(BASE, '#000000', .32))
     KICKER, SUBLINE = HexColor(mix(BASE, '#ffffff', .72)), HexColor(mix(BASE, '#ffffff', .86))
@@ -247,8 +247,7 @@ def build_public(logo, con, url, slug, kontakt):
     c.setFillColor(TEXT); c.setFont('Sans-Black', 14); c.drawString(M, y, 'So funktioniert’s')
     y -= 3.4 * mm
     steps = ([
-        ('Anmelden', 'Unten <b>„Anmelden &amp; Benachrichtigungen“</b>: <b>Benutzername</b> und <b>Passwort</b> aus deiner '
-                     'Zugangs-Mail. Das Handy bleibt angemeldet.'),
+        ('Anmelden', 'Den <b>Link in deiner Zugangs-Mail</b> antippen – fertig, ganz ohne Passwort. Abgelaufen? Trotzdem antippen, dann gibt es einen neuen.'),
         ('Mitspielen', 'Tisch antippen › <b>„Mitspielen“</b> – oder selbst <b>„Tisch eröffnen“</b> und Mitspieler aus der Liste wählen.'),
     ] if zu else [
         ('Mitspielen', '<b>„Mitspielen“</b> antippen, ' + NAME + ' und eine eigene <b>4-stellige PIN</b> eintragen. '
@@ -259,10 +258,10 @@ def build_public(logo, con, url, slug, kontakt):
         ('Tisch voll?', '<b>„Auf die Warteliste“</b> – wird ein Platz frei, rückst du automatisch nach. '
                         'Mit <b>„Benachrichtigen“</b> meldet sich dein Handy.'),
         ('Absprechen', 'Am Tisch: <b>„Chat“</b> für Ersteller und Mitspieler. Noch nicht dabei? '
-                       '<b>„Nachricht an …“</b> den Ersteller.'),
+                       'Über die <b>Sprechblase</b> schreibst du dem Ersteller.'),
         ('Spiele &amp; Flohmarkt', 'Zeigen, welche Spiele du <b>mitbringst</b>; bei anderen <b>„Will ich spielen“</b> '
                                    'tippen. Spiele <b>verkaufen</b> oder kaufen.'),
-        ('Infos &amp; Essen', '<b>„Infos“</b>: Mitteilungen, Essenszeiten, Gerichte mit Allergenen. <b>Essensabfrage</b> einmal ausfüllen.'),
+        ('Infos &amp; Essen', '<b>„Infos“</b>: Mitteilungen, Essenszeiten, Gerichte mit Allergenen. <b>Essensabfrage</b> beantworten, ändern unter <b>„Mein Essen“</b>. <b>Schwere Allergie?</b> Direkt mit der Orga absprechen.'),
     ]
     gap = 5 * mm; cw = (W - 2 * M - gap) / 2; rg = 2.2 * mm
     bst, bw = style(9, 'Sans', TEXT, 11.5), cw - 12 * mm
@@ -304,8 +303,8 @@ def build_public(logo, con, url, slug, kontakt):
     c.setFillColor(TEXT); c.setFont('Sans-Black', 14); c.drawString(M, y, 'Hilfe, es klappt nicht')
     y -= 3.5 * mm
     helps = ([
-        ('Passwort vergessen?', 'Beim Anmelden <b>„Passwort vergessen?“</b> – der Link kommt per Mail. Benutzername vergessen: die Orga fragen.'),
-        ('Neues Handy?', 'Einfach wieder mit <b>Benutzername</b> und <b>Passwort</b> anmelden – deine Tische sind alle noch da.'),
+        ('Link nicht zur Hand?', 'Unten auf der Pinnwand <b>„Anmelden &amp; Benachrichtigungen“</b>: E-Mail-Adresse eintragen, <b>„Anmelde-Link per Mail schicken“</b>.'),
+        ('Neues Handy?', 'Auch dort den <b>Link aus der Zugangs-Mail</b> öffnen. Älter als 14 Tage? Trotzdem antippen, dann gibt es einen neuen.'),
     ] if zu else [
         ('Erkennt mich nicht mehr?', 'Unten <b>„Anmelden &amp; Benachrichtigungen“</b>: ' + NAME + ' und deine <b>PIN</b> eingeben.'),
         ('„Name ist schon vergeben“', 'Bist du das? Dann <b>PIN</b> eingeben. Sonst ' + ('einen anderen Nickname wählen.' if nick else 'die Orga fragen.')),
@@ -395,8 +394,8 @@ def build_orga(logo, con, url, slug, orga_url):
         qr(c, orga_url, M + 5 * mm, y - qs - 5 * mm, qs, 'M')
         rx = M + qs + 17 * mm; rw = W - M - rx
         yy = para(c, 'Orga-Modus einschalten', rx, y, rw, style(15, 'Sans-Black'))
-        yy = para(c, 'QR-Code mit dem eigenen Handy scannen. Oben erscheint der Balken <b>„Orga“</b> mit '
-                     '<b>Einstellungen</b>. Der Modus bleibt auf diesem Gerät, bis du <b>„Orga-Modus beenden“</b> tippst.',
+        yy = para(c, 'QR-Code mit dem eigenen Handy scannen. Oben erscheint die Leiste <b>„Orga“</b> mit '
+                     '<b>Verwaltung</b>, <b>Anmeldungen</b> und <b>Pinnwand</b>. Der Modus bleibt auf diesem Gerät, bis du <b>„Beenden“</b> tippst.',
                   rx, yy - 2.5 * mm, rw, style(9.6, 'Sans', TEXT, 12.9))
         yy = para(c, '<b>Der QR-Code ist ein Schlüssel:</b> nicht fotografieren lassen, nicht teilen, Blatt nicht liegen lassen. '
                      'Weitergegeben oder Gerät verloren: Der Admin sperrt den Link unter <b>Admin › Orga-Links</b>.',
@@ -407,9 +406,9 @@ def build_orga(logo, con, url, slug, orga_url):
 
     y = heading(y, 'Zugang')
     y = table(y, [
-        ('Admin', 'Ganz unten auf der Pinnwand <b>„Admin-Anmeldung“</b> mit Benutzername und Passwort. Dann oben '
-                  '<b>Verwaltung</b>: die Verwaltungsseite. Links sechs Gruppen – antippen klappt sie auf. Startseite der Instanz: alle Cons, neue Con, Einstellungen für alle Cons.'),
-        ('Teilnehmende', 'Mit <b>Konto</b> (Benutzername + Passwort; die Zugangs-Mail kommt automatisch, sobald <b>bezahlt</b>). '
+        ('Admin', 'Ganz unten auf der Pinnwand <b>„Admin-Anmeldung“</b> mit Benutzername und Passwort. Dann in der Leiste oben '
+                  '<b>Verwaltung</b>: die Verwaltungsseite. Links sechs Gruppen – antippen klappt sie auf. <b>Cons</b> und <b>Einstellungen</b> in der Leiste gelten für alle Cons.'),
+        ('Teilnehmende', 'Mit <b>Konto</b>: Der Link in der Zugangs-Mail meldet direkt an (kommt automatisch, sobald <b>bezahlt</b>). '
                          'Ohne Anmeldung: <b>Person anlegen</b> mit PIN.'),
         ('Helfer (Orga-Link)', '<b>Admin › Orga-Links › Orga-Link erstellen</b> (mit Bezeichnung, z. B. „Anna“). '
                                'Wer den Link öffnet, ist auf diesem Gerät im Orga-Modus – ohne Passwort. Sperren geht jederzeit.'),
@@ -419,26 +418,22 @@ def build_orga(logo, con, url, slug, orga_url):
 
     y = heading(y, 'Was die „Verwaltung“ kann')
     y = table(y, [
-        ('Con', '<b>Zeitraum</b> (Beginn/Ende), '
-                '<b>Name &amp; Aussehen</b> (Farbschema, Logo, Favicon), <b>Module</b>.'),
-        ('Anmeldung einrichten', 'Offen von–bis, Plätze und Warteliste, Texte (Info, Datenschutz, Zahlung), Zimmerarten, '
-                                 'Verpflegung und Preise.'),
-        ('Teilnehmende', '<b>Anmeldungen</b> (Zusage und Warteliste vergeben die Admins; du pflegst bezahlt, <b>Helfer</b>, Mail; Allergie markiert), Zimmerplan (automatisch zuordnen – nach Geschlecht, möglichst nach Rauchen), '
-                         '<b>Ankunft</b> (alle alphabetisch abhaken, mit Zimmer), Export &amp; Druck, '
-                         '<b>Rundmail</b> und <b>Einladungen</b> (auch als Helfer) mit Textbausteinen ({Vorname}, {Con-Datum} …).'),
+        ('Teilnehmende', '<b>Anmeldungen</b> (Zusage und Warteliste vergeben die Admins; du pflegst bezahlt, Bemerkungen, Mail; Allergie markiert), Zimmerplan (automatisch zuordnen – nach Geschlecht, möglichst nach Rauchen), '
+                         '<b>Ankunft</b> (abhaken, mit Zimmer; wer fehlt, steht oben), Export &amp; Druck, '
+                         '<b>Rundmail</b> mit Textbausteinen ({Vorname}, {Con-Datum} …).'),
         ('Essen', '<b>Essensplan</b> (Zeiten, Gerichte), <b>Essensabfragen</b> (Tage, Mahlzeiten, Schluss, CSV), <b>Küche</b> (mit Allergien), '
                   '<b>Kochen &amp; Einkaufen</b> (Selbstversorger) und <b>Rezeptsammlung</b> (Vorlagen mit Allergenen).'),
-        ('Pinnwand', '<b>Spielräume &amp; Tische</b> (<b>„Tische eröffnen ab“</b>, <b>Mitspielen nur während der Con</b>, Räume, Tischliste), <b>Schnellauswahl</b> (Quiz, Clocktower, Fillergames, eigene), <b>Personen &amp; PINs</b> (wer darf auf die Pinnwand, '
+        ('Pinnwand', '<b>Spielräume &amp; Tische</b> (<b>„Tische eröffnen ab“</b>, <b>Mitspielen nur während der Con</b>, Räume, Tischliste), <b>Schnellauswahl</b> (Quiz, Clocktower, Fillergames, Werwölfe, eigene), <b>Personen &amp; PINs</b> (wer darf auf die Pinnwand, '
                      '<b>Person anlegen</b>, neue PIN), <b>Mitteilungen</b> an alle (mit Push), '
                      'Aushang &amp; Orga-Hinweise, <b>Spiele &amp; Flohmarkt</b> (prüfen, entfernen; '
-                     'die Zahl neben jedem Spiel zeigt, wie viele es spielen wollen).'),
-        ('Admin', 'Nur für Admins: Orga-Links (Helfer-Zugänge erstellen und sperren); Daten nach der Con löschen; Protokoll; <b>Bug melden / Wunsch</b>. '
-                  'Für alle Cons unter Startseite › <b>Einstellungen</b>: Admin-Zugang (Passwort, Zwei-Faktor), <b>Admins</b>, <b>Teilnehmer-Konten</b>, E-Mail-Versand.'),
+                     'je Spiel: wie oft mitgebracht, wie viele es spielen wollen).'),
+        ('Admin', 'Nur für Admins: <b>Con und Anmeldung einrichten</b> (Zeitraum, Aussehen, Module, Texte, Zimmerarten, Preise), Zusagen, <b>Einladungen</b>, <b>Rechnungen</b>; Orga-Links (Helfer-Zugänge erstellen und sperren); <b>Ausgaben</b> mit Gewinn- und Verlustrechnung; Daten nach der Con; Protokoll; <b>Bug melden / Wunsch</b>. '
+                  'Für alle Cons unter Startseite › <b>Einstellungen</b>: Admin-Zugang (Passwort, Zwei-Faktor), <b>Admins</b>, <b>Teilnehmer-Konten</b>, <b>Gewinn &amp; Verlust</b>, E-Mail-Versand.'),
     ], lw=52 * mm)
 
     y = heading(y, 'Am Tisch (im Orga-Modus)')
     y = bullets(y, [
-        'Jeden Tisch <b>bearbeiten</b> (Zeit, Dauer, Raum, Plätze, Hinweise), Anmeldung <b>schließen/öffnen</b>, Tisch <b>löschen</b>.',
+        'Jeden Tisch <b>bearbeiten</b> (Zeit, Dauer, Raum, Plätze, Hinweise), Anmeldung <b>schließen/öffnen</b>, Tisch <b>löschen</b>. Bei neuer Zeit, neuem Ort oder Absage bekommen alle am Tisch Bescheid.',
         'Mitspieler <b>eintragen</b> (auch vor Con-Beginn) und <b>entfernen</b> – die Warteliste rückt automatisch nach; '
         'wer Benachrichtigungen an hat, bekommt eine Nachricht. Beim Tippen grenzt sich die Liste der Personen ein; '
         'ist die Pinnwand nur für Angemeldete, geht nur jemand aus der Liste.',
@@ -451,13 +446,14 @@ def build_orga(logo, con, url, slug, orga_url):
     y = table(y, [
         ('Wichtige Ansage an alle', 'Pinnwand › <b>Mitteilungen</b> › Mitteilung veröffentlichen. Alle sehen einen Hinweis, '
                                     'bis sie sie geöffnet haben; wer Benachrichtigungen an hat, bekommt sie aufs Handy.'),
-        ('Pinnwand-Zugang', 'Kommt per Mail, sobald <b>bezahlt</b>. Nochmal: Teilnehmende › Anmeldungen › <b>„Zugang erneut schicken“</b>. '
-                            'Passwort vergessen: selbst auf der Pinnwand oder Einstellungen › Teilnehmer-Konten.'),
+        ('Pinnwand-Zugang', 'Kommt per Mail, sobald <b>bezahlt</b>, an Begleitpersonen mit eigener E-Mail-Adresse direkt. Nochmal: Teilnehmende › Anmeldungen › <b>„Zugang erneut schicken“</b>. '
+                            'Neuer Anmelde-Link: selbst auf der Pinnwand oder Einstellungen › Teilnehmer-Konten.'),
+        ('Bereich gesucht?', '<b>„Springe zu …“</b> oben im Menü findet jeden Bereich.'),
         ('PIN vergessen', 'Mit hinterlegter E-Mail geht es selbst über <b>„PIN vergessen?“</b>. Sonst: Pinnwand › Personen &amp; PINs › '
                           '<b>Neue PIN</b>, persönlich sagen.'),
-        ('Person ohne Handy', 'Am Tisch <b>„Mitspieler“</b> › aus der Liste wählen und eintragen. Nicht angemeldet (z. B. Helfer): '
+        ('Person ohne Handy', 'Am Tisch <b>Zahnrad › „Mitspieler verwalten“</b>, aus der Liste wählen und eintragen. Nicht angemeldet (z. B. Helfer): '
                               'erst <b>Pinnwand › Personen &amp; PINs › Person anlegen</b>.'),
-        ('Zwei Personen, ein Handy', 'Mit Konto: nacheinander mit beiden Benutzernamen anmelden. Ohne Konto: <b>„Weitere Person“</b> '
+        ('Zwei Personen, ein Handy', 'Mit Konto: nacheinander die Anmelde-Links beider Personen öffnen. Ohne Konto: am Tisch <b>„…“ › „Weitere Person“</b> '
                                      'mit eigenem Namen und PIN.'),
         ('Namen', 'Alle geben <b>Vor- und Nachnamen</b> ein, angezeigt wird „Anna Al.“ (bei Gleichstand „Anna Alb.“). '
                   'Oder <b>nur Nicknamen</b>: Pinnwand › Personen &amp; PINs. Ändern: dort je Person.'),
@@ -465,9 +461,9 @@ def build_orga(logo, con, url, slug, orga_url):
         ('Mitspielen vor Con-Beginn', 'Geht erst ab Beginn, wenn „Mitspielen nur während der Con“ an ist (Pinnwand › Spielräume &amp; Tische) (Karten zeigen „Anmeldung ab …“). '
                                       'Die Orga kann immer eintragen.'),
         ('Ankunft', 'Teilnehmende › <b>Ankunft</b>: Namen antippen = angekommen, daneben das Zimmer. Auf Papier: Export &amp; Druck › Teilnehmerliste.'),
-        ('Helfer (kostenlos)', 'Anmeldungen › <b>„Helfer, ohne Kosten“</b> anhaken – oder gleich so einladen (Einladungen › Von Hand).'),
-        ('Essen und Allergien', 'Teilnehmende › <b>Küche</b>: Zahlen je Tag und Mahlzeit, darüber alle <b>Allergien</b> mit Namen – zum Drucken. '
-                                'Selbstversorger: Teilnehmende › <b>Kochen &amp; Einkaufen</b> – Rezept „Aus der Rezeptsammlung“ wählen, die App rechnet es auf die Mitessenden hoch; Kochplan mit Allergenen und Zubereitung drucken.'),
+        ('Helfer (kostenlos)', 'Das stellt ein Admin ein: Anmeldungen › <b>„Helfer, ohne Kosten“</b> je Person, oder gleich so einladen.'),
+        ('Essen und Allergien', 'Essen › <b>Küche</b>: Zahlen je Tag und Mahlzeit, darunter die <b>Allergien</b> nach Gruppen (wer es ist: „Mehr“). Drucken geht mit oder ohne Namen, der Wortlaut steht immer dabei. Schwere Allergien persönlich klären. '
+                                'Selbstversorger: Essen › <b>Kochen &amp; Einkaufen</b> – Rezept „Aus der Rezeptsammlung“ wählen, die App rechnet es auf die Mitessenden hoch; Kochplan mit Allergenen und Zubereitung drucken.'),
     ])
 
     y = heading(y, 'Gut zu wissen')
@@ -479,7 +475,7 @@ def build_orga(logo, con, url, slug, orga_url):
         'Die Pinnwand aktualisiert sich live – kein Neuladen nötig.',
         '<b>„Will ich spielen“</b> bei mitgebrachten Spielen: nur wer bestätigt angemeldet ist und bezahlt hat (ohne Anmeldung: alle). '
         'Sichtbar ist nur die Anzahl, keine Namen.',
-        '<b>Konten</b> gelten über die Con hinaus, bis die Person oder der Admin sie löscht – „Daten nach der Con löschen“ lässt sie stehen.',
+        '<b>Konten</b> gelten über die Con hinaus, bis die Person oder der Admin sie löscht – „Daten nach der Con“ lässt sie stehen.',
         'Die Daten liegen im Cloudflare-Konto des Veranstalters (EU-Datenbank).',
     ], size=9.0)
 

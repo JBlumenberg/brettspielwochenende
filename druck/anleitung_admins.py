@@ -11,6 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_pdfs import (A4, BORDER, GOLD, GOLD_SOFT, GREEN, GREEN_DARK, GREEN_SOFT, H, M, MUTED, ROOT, SURFACE2, TEXT, W,  # noqa: E402
                         HexColor, Paragraph, canvas, header, logo_image, mm, para, rounded, style, white)
+from anleitung_teile import Bilder, leiste, pinnwand, updates  # noqa: E402
+from rechte import PLAY, ROLES, rights  # noqa: E402
 
 REPO = 'https://github.com/floppi77/con-verwaltung'
 VERSION = __import__('json').loads((ROOT / 'package.json').read_text())['version']  # Stand, mit dem das PDF erzeugt wurde
@@ -101,6 +103,8 @@ def build():
         para(c, body, bx, y - 10.3 * mm, bw, st)
         return y - bh - 3 * mm
 
+    B = Bilder(c, need, 'de')
+
     # ---------- Seite 1: Worum es geht ----------
     y = header(c, logo, 'Anleitung für Admins', 'Die Con-Verwaltung bedienen', 'Für neue Admins – vom ersten Anmelden bis nach der Con')
     y -= 8 * mm
@@ -108,33 +112,24 @@ def build():
                 'die <b>Spieltisch-Pinnwand</b> (Tische eröffnen, mitspielen, Mitteilungen, Essensabfragen, Spiele und Flohmarkt) und alles, '
                 'was die Orga dafür braucht. Du musst nichts installieren – alles läuft im Browser, am PC genauso wie am Handy. '
                 'Diese Anleitung erklärt, wo du was findest und wie eine Con typischerweise abläuft. Oben lässt sich die Oberfläche mit dem Sprachknopf '
-                'zwischen Deutsch und Englisch umschalten; als Admin stellst du unter <b>Einstellungen › Sprache</b> die Sprache für alle ein.', 10)
+                'zwischen Deutsch und Englisch umschalten; als Admin stellst du unter <b>Einstellungen › Auftritt › Sprache</b> die Sprache für alle ein.', 10)
 
     y = heading(y, 'Drei Teile, die du kennen solltest')
     y = table(y, [
         ('Startseite', 'Die Adresse eurer Con-Verwaltung (z. B. <b>con-verwaltung.…workers.dev</b>). Hier stehen alle Cons. Als Admin legst du '
-                       'hier neue Cons an und veröffentlichst und archivierst sie. Was für alle Cons gilt (E-Mail-Versand, Admins, Konten), steht unter <b>„Einstellungen“</b>.'),
+                       'hier neue Cons an und veröffentlichst und archivierst sie. Was für alle Cons gilt (E-Mail-Versand, Admins, Konten), steht unter <b>„Einstellungen“</b>. Ganz oben dort führt der <b>Einrichtungsassistent</b> Schritt für Schritt durch die Grundeinstellungen.'),
         ('Pinnwand einer Con', 'Die Adresse <b>…/c/&lt;kürzel&gt;</b>, z. B. …/c/vps-con-2027. Das sehen die Teilnehmenden: Spieltische, '
                                'Infos, Spiele &amp; Flohmarkt. Als Admin kannst du dort jeden Tisch bearbeiten und Leute eintragen.'),
         ('Verwaltung', 'Die Einstellungen einer Con (<b>…/c/&lt;kürzel&gt;/verwaltung</b>). Du kommst über den Knopf <b>„Verwaltung“</b> '
                        'auf der Startseite oder auf der Pinnwand oben über <b>„Verwaltung“</b> hin.'),
     ])
 
+    y = B.breit(y, 'start', 'Die Startseite als Admin: oben die Leiste, darunter alle Cons. „+ Neue Con“ legt eine an.', 72 * mm)
+
     y = heading(y, 'Wer darf was?')
-    y = table(y, [
-        ('Admin (du)', 'Alles: alle Cons, alle Einstellungen, Orga-Links, Teilnehmer-Konten, Daten löschen. '
-                       'Anmeldung mit <b>Benutzername + Passwort</b> (und Zwei-Faktor-Code).'),
-        ('Haupt-Admin', 'Wer die Con-Verwaltung eingerichtet hat. Lädt weitere Admins ein und kümmert sich um Updates.'),
-        ('Orga (Helfer)', 'Bekommt einen <b>Orga-Link</b> für genau eine Con – ohne Passwort. Darf dort fast alles verwalten '
-                          '(Tische, Anmeldungen, Mitteilungen) – Zusage und Warteliste vergeben aber nur Admins, und der Admin-Bereich bleibt zu.'),
-        ('Teilnehmende', 'Melden sich über die Anmeldeseite an. Nach der Zahlung bekommen sie ein <b>Konto</b> für die Pinnwand '
-                         '(Benutzername + Passwort, gilt auch für künftige Cons).'),
-        ('Gäste', 'Ohne Konto: Name + 4-stellige PIN – nur wenn die Pinnwand offen ist oder die Orga sie als Person anlegt.'),
-    ])
-    y = box(y, 'Dein Admin-Zugang ist keine Pinnwand-Person',
-            'Als Admin bist du auf der Pinnwand im <b>Admin-Modus</b> (oben der Balken „Admin“) – ohne Namen. Willst du selbst mitspielen, '
-            'meldest du dich zusätzlich mit deiner eigenen Pinnwand-Person an (z. B. mit dem Konto aus deiner Anmeldung). Beides geht '
-            'gleichzeitig auf demselben Handy.', fill=GREEN_SOFT, color=GREEN_DARK)
+    y = table(y, ROLES['de'])
+    y = rights(c, y, need, 'de')
+    y = box(y, *PLAY['de'], fill=GREEN_SOFT, color=GREEN_DARK)
 
     # ---------- Erste Schritte ----------
     y = heading(y, 'Erste Schritte', 60 * mm)
@@ -142,16 +137,19 @@ def build():
              'Der Haupt-Admin schickt dir einen <b>Einladungslink</b> (gilt 7 Tage, nur einmal). Öffnen, einen <b>Benutzernamen</b> '
              '(3–32 Zeichen, ohne Leerzeichen) und ein <b>Passwort</b> (mindestens 10 Zeichen) festlegen. Fertig – du bist angemeldet.')
     y = step(y, 2, 'Zwei-Faktor-Anmeldung einrichten (dringend empfohlen)',
-             'Auf der Startseite unter <b>Einstellungen › Dein Admin-Zugang › „Zwei-Faktor-Anmeldung einrichten“</b>: QR-Code mit einer Authenticator-App '
+             'Auf der Startseite unter <b>Einstellungen › Zugang &amp; Konten › Dein Admin-Zugang › „Zwei-Faktor-Anmeldung einrichten“</b>: QR-Code mit einer Authenticator-App '
              'scannen (z. B. Google Authenticator, Microsoft Authenticator, 2FAS, Aegis), Code eingeben. Den <b>Wiederherstellungscode</b> '
              'ausdrucken und sicher weglegen – damit kommst du rein, falls das Handy weg ist.')
     y = step(y, 3, 'Anmelden – später und auf anderen Geräten',
              'Auf der <b>Startseite</b> oben rechts <b>„Admin“</b> – oder auf einer Pinnwand ganz unten <b>„Admin-Anmeldung“</b>. '
-             'Benutzername, Passwort, Code aus der App. Das Gerät bleibt angemeldet, bis du dich abmeldest.')
+             'Benutzername, Passwort, Code aus der App. Das Gerät bleibt 30 Tage angemeldet, wenn du dich nicht vorher abmeldest.')
     y = step(y, 4, 'Zurechtfinden',
-             'Auf der Pinnwand siehst du oben den Balken <b>„Admin“</b> mit <b>„Startseite“</b>, <b>„Verwaltung“</b> und '
-             '<b>„Admin-Modus beenden“</b> (meldet dich auf diesem Gerät ab). In der Verwaltung steht oben der <b>Überblick</b> (Zahlen und „Zu erledigen“ – antippen führt hin), '
-             'darunter sechs Gruppen – antippen klappt sie auf (am Handy als Liste).')
+             'Oben steht auf allen Seiten dieselbe <b>Leiste</b>, der nächste Abschnitt erklärt sie. In der Verwaltung: oben der <b>Überblick</b> („Zu erledigen“, Zahlen), darunter sechs Gruppen zum Aufklappen.')
+
+    y = B.breit(y - 3 * mm, 'ueberblick', 'Die Verwaltung einer Con: links die Gruppen, rechts der Überblick. Jede Zeile unter „Zu erledigen“ führt direkt zur richtigen Stelle.', 64 * mm)
+    y = B.handys(y, [('h-verwaltung', 'Verwaltung am Handy', 'Erst die Liste der Gruppen, ein Tipp öffnet den Bereich.'), ('h-admin', 'Pinnwand als Admin', 'Dieselbe Leiste, dazu alle Tische zum Bearbeiten.'), ('h-ankunft', 'Ankunft am Handy', 'Namen antippen genügt, daneben steht das Zimmer.')], .72)
+
+    y = leiste(y, B, heading, text, table)
 
     # ---------- Startseite ----------
     y = heading(y, 'Die Startseite')
@@ -160,103 +158,153 @@ def build():
         ('Entwürfe', 'Nur Admins und Orga sehen sie. Jede neue Con ist erst ein Entwurf – mit <b>„Veröffentlichen“</b> wird sie sichtbar.'),
         ('Vergangene Cons', 'Nach dem Ende bleibt eine Con <b>eine Woche</b> für alle sichtbar (z. B. für die Statistik).'),
         ('Archivierte Cons', 'Danach wird sie <b>automatisch archiviert</b>: nur noch Admins sehen sie, alle anderen nur „Diese Con ist vorbei“. '
-                             'Auf Wunsch (Startseite) werden archivierte Cons <b>nach 3 Monaten</b> gelöscht; Einwilligungen für Einladungen bleiben in der Einladungsliste.'),
+                             'Auf Wunsch (Einstellungen › System › Archiv) werden archivierte Cons <b>nach 3 Monaten</b> gelöscht; Einwilligungen für Einladungen bleiben in der Einladungsliste.'),
         ('Knöpfe je Con', '<b>Verwaltung</b> · <b>Veröffentlichen</b> / <b>Als Entwurf</b> · <b>Archivieren</b> / <b>Wieder aktiv</b> · '
                           '<b>Löschen</b> (nur mit Eingabe des Kürzels – löscht alles endgültig).'),
-        ('Darunter', 'E-Mail-Versand (einrichten/ändern), Hinweise zu Updates, der <b>Name der Con-Verwaltung</b> (Kopfzeile, Browser-Tab), das Farbschema der Startseite und die <b>Sprache für alle</b>.'),
+        ('Einstellungen', 'Oben in der Leiste: der <b>Name der Seite</b> (Kopfzeile, Browser-Tab), das Farbschema der Startseite, die <b>Sprache für alle</b>, E-Mail-Versand und Updates. Fehlt der Mailversand, steht der Hinweis auch auf der Startseite. Gibt es eine neue Version, sieht der Haupt-Admin oben auf jeder Seite <b>„Update verfügbar“</b>.'),
     ])
-    y = text(y, '<b>Neue Con:</b> „+ Neue Con“, Name, Kürzel für die Adresse (z. B. sommertreffen-2027), Zeitraum. Unter <b>„Einstellungen übernehmen von“</b> '
-                'eine frühere Con oder eine gesicherte Vorlage wählen – dann kommen Räume, Aussehen, Module, Anmeldung mit Texten und Preisen, Essensplan und Löschfristen mit (keine Personen, keine Anmeldungen). '
+    y = text(y, '<b>Neue Con:</b> „+ Neue Con“ – leer oder aus einer Vorlage beginnen, dann Name, Kürzel für die Adresse (z. B. sommertreffen-2027), Zeitraum, '
+                'zuletzt per Frage, was die Con nutzt (Pinnwand, Anmeldung, Essen; „Genauer einstellen“ zeigt alle Module). Danach geht es direkt in ihre Verwaltung. Mit Vorlage '
+                '(frühere Con oder gesicherte Vorlage) kommen Räume, Aussehen, Module, Anmeldung mit Texten und Preisen, Essensplan und Löschfristen mit (keine Personen, keine Anmeldungen). '
                 'Termine rücken um den Abstand der ersten Tage; eine <b>Vorschau</b> zeigt sie vor dem Anlegen. <b>„Als Vorlage sichern“</b> (Verwaltung › Zeitraum) hebt die Einstellungen auf, auch wenn die Con gelöscht wird.')
+
+    y = B.breit(y, 'einstellungen', 'Einstellungen: gilt für alle Cons. Der Einrichtungsassistent oben links geht die wichtigsten Punkte der Reihe nach durch.')
+
+    # ---------- Pinnwand ----------
+    y = pinnwand(y, B, heading, sub, text, bullets)
 
     # ---------- Verwaltung ----------
     y = heading(y, 'Die Verwaltung: sechs Gruppen', 50 * mm)
     y = table(y, [
-        ('Con', '<b>Zeitraum</b> (Beginn, Ende) · <b>Name &amp; Aussehen</b> (Farbschema, Logo, Favicon) · <b>Module</b> (was diese Con nutzt) · <b>Änderungshistorie</b>.'),
-        ('Anmeldung einrichten', '<b>Anmeldung</b> (offen von–bis, Plätze, „Plätze vergibt die Orga“, „Wer darf sich anmelden?“, Kürzel für den Verwendungszweck) · '
-                                   '<b>Texte</b> (Info, Datenschutz, Zahlung) · <b>Übernachtung &amp; Zimmer</b> · <b>Verpflegung &amp; Preise</b>.'),
+        ('Con', '<b>Ort &amp; Zeitraum</b> (Ort, Beginn, Ende) · <b>Name &amp; Aussehen</b> (Farbschema: 17 Vorlagen mit je drei Farben oder drei eigene, mit Vorschau in Hell und Dunkel; Logo, Favicon) · <b>Module</b> (was diese Con nutzt) · <b>Änderungshistorie</b>.'),
+        ('Anmeldung einrichten', '<b>Anmeldung</b> (offen von–bis, Plätze, „Plätze vergibt die Orga“, „Wer darf sich anmelden?“) · '
+                                   '<b>Texte</b> (Info, Datenschutz) · <b>Übernachtung &amp; Zimmer</b> · <b>Verpflegung &amp; Preise</b> · <b>Zahlung</b> (Zahlungswege, Konto, Verwendungszweck) · <b>Rechtliches</b>.'),
          ('Teilnehmende', '<b>Anmeldungen</b> · <b>Zimmerplan</b> · <b>Ankunft</b> · <b>Export &amp; Druck</b> · <b>Rundmail</b> · <b>Einladungen</b>.'),
         ('Essen', '<b>Essensplan</b> (Mahlzeiten, Zeiten, Gerichte; <b>Essensfrage bei der Anmeldung</b>; <b>Selbstversorger-Con</b>) · <b>Essensabfragen</b> · '
                    '<b>Küche</b> · <b>Kochen &amp; Einkaufen</b> · <b>Rezeptsammlung</b>.'),
         ('Pinnwand', '<b>Spielräume &amp; Tische</b> („Tische eröffnen ab“, Mitspielen nur während der Con, Felder, Räume) · <b>Schnellauswahl</b> · <b>Personen &amp; PINs</b> (Namensregel, wer darf auf die Pinnwand, '
-                        'Person anlegen) · <b>Mitteilungen</b> · <b>Aushang &amp; Orga-Hinweise</b> · Spiele &amp; Flohmarkt.'),
+                        'Person anlegen) · <b>Mitteilungen</b> · <b>Programm</b> · <b>Aushang &amp; Orga-Hinweise</b> · <b>Spiele &amp; Flohmarkt</b> (Einträge ansehen, ändern, entfernen).'),
         ('Admin', '<b>Orga-Links</b> · <b>Daten nach der Con</b> · <b>Protokoll</b> (wer hat wann was geändert) · <b>Bug melden / Wunsch</b>. '
-                    'Für alle Cons, auf der Startseite unter <b>Einstellungen</b>: E-Mail-Versand, Admin-Zugang, Admins, Teilnehmer-Konten, Name, Farben.'),
+                    'Für alle Cons: Startseite › <b>Einstellungen</b> mit den Gruppen <b>Auftritt</b>, <b>Zugang &amp; Konten</b>, <b>Finanzen &amp; Zahlen</b> und <b>System</b> (E-Mail-Versand, Datensicherung, Störungen, Updates, Leistung, Archiv, Protokoll).'),
     ])
+    y = B.breit(y, 'aussehen', 'Con › Name &amp; Aussehen: Die Vorschau zeigt jedes Farbschema sofort in Hell und Dunkel, samt den Signalfarben.', 104 * mm)
     y = box(y, 'Speichern nicht vergessen',
             'Bei Formularen (z. B. Zeitraum, Anmeldung, Texte) erscheint unten eine Leiste mit <b>„Speichern“</b> und <b>„Verwerfen“</b>. '
             'Erst „Speichern“ übernimmt die Änderungen. Listen wie Anmeldungen, Ankunft oder Schnellauswahl speichern dagegen sofort.')
 
     # ---------- Ablauf einer Con ----------
     y = heading(y, 'So läuft eine Con ab', 50 * mm)
-    y = sub(y, 'Monate vorher: Con vorbereiten')
+    y = sub(y - 3 * mm, 'Monate vorher: Con vorbereiten')
     y = bullets(y, [
-        'Con anlegen (Entwurf). Unter <b>Con</b>: Zeitraum, <b>Name &amp; Aussehen</b> (Logo und Favicon als https-Adresse eines Bildes); unter <b>Essen</b> den Essensplan.',
-        'Unter <b>Con › Module</b> festlegen, was die Con nutzt (Standard: alles): Pinnwand, Tisch-Chat, Spiele, Flohmarkt, Statistik, Anmeldung, Zimmer, Konten, '
-        'Einladungen, Rundmail, Essen, Kochen &amp; Einkaufen, Rezepte, Protokoll – jedes mit kurzer Beschreibung, „Schnell wählen“: Alles / Nur Pinnwand / Nur Anmeldung. '
+        'Con anlegen (Entwurf). Unter <b>Con</b>: <b>Ort &amp; Zeitraum</b> (der Ort gern mehrzeilig als Adresse; steht <b>{Con-Ort}</b> allein in einer Zeile, bleibt er auch in Texten und Mails so), <b>Name &amp; Aussehen</b> (Logo und Favicon als https-Adresse eines Bildes); unter <b>Essen</b> den Essensplan – je Mahlzeit <b>zu einer Uhrzeit</b> oder <b>in einem Zeitraum</b> (Beginn und Ende, z. B. 12:00 bis 13:30).',
+        'Unter <b>Con › Module</b> festlegen, was die Con nutzt (Standard: alles): Pinnwand, Räume, Tisch-Chat, Spiele, Flohmarkt, Statistik, Programm, Mein Plan, Anmeldung, Zimmer, Preise (aus: kostenlos), Konten, '
+        'Einladungen, Rundmail, Essen, Kochen &amp; Einkaufen, Rezepte, Protokoll – jedes mit kurzer Beschreibung, „Schnell wählen“: Alles / Nur Pinnwand / Schlank / Nur Anmeldung. Die Bereiche sind anfangs zugeklappt, die App merkt sich je Gerät, was du aufklappst. '
         'Ausgeschaltetes verschwindet aus Verwaltung, Pinnwand und Anmeldung; die Daten bleiben. Umschalten darf nur ein Admin.',
-        'Unter <b>Pinnwand</b>: <b>Spielräume &amp; Tische</b> (dazu auf Wunsch eine <b>Tischliste</b>; bis zu drei <b>eigene Felder</b> beim Tisch eröffnen, z. B. „Sprache“ oder „Level“), <b>Schnellauswahl</b> (Kneipenquiz, Clocktower, Fillergames, '
+        'Unter <b>Pinnwand</b>: <b>Spielräume &amp; Tische</b> (dazu auf Wunsch eine <b>Tischliste</b>; bis zu drei <b>eigene Felder</b> beim Tisch eröffnen, z. B. „Sprache“ oder „Level“), <b>Schnellauswahl</b> (Kneipenquiz, Clocktower, Fillergames, Werwölfe von Düsterwald, '
         'eigene Spiele mit Symbol und Standardwerten), <b>Personen &amp; PINs › Namen auf der Pinnwand</b>: Vor- und Nachname („Anna Al.“) oder nur Nicknamen; den <b>Pinnwand-Namen</b> einer Person kann die Orga dort auch selbst ändern.',
+    ])
+    y = B.breit(y, 'raeume', 'Pinnwand › Spielräume &amp; Tische: Hier legst du fest, was beim Eröffnen eines Tisches abgefragt wird.', 92 * mm)
+    y = bullets(y, [
+        '<b>Regeln erklären:</b> unter <b>Spielräume &amp; Tische › Felder beim Tisch eröffnen</b> die Schalter <b>„Ich erkläre die Regeln“</b> und <b>„Regelerklärer benötigt“</b> einschalten. '
+        'Sucht ein Tisch jemanden, steht das gleich auf der Karte. Wer die Regeln kennt, trägt sich dort mit einem Tipp ein, auch ohne mitzuspielen. Dann steht auf der Karte „Regeln werden erklärt“, und alle am Tisch bekommen eine Benachrichtigung (wenn eingeschaltet).',
         'Zum Schluss <b>„Veröffentlichen“</b> (Startseite); die <b>Vorabprüfung</b> zeigt vorher, was noch fehlt.',
     ])
     y = sub(y, 'Anmeldung öffnen')
     y = bullets(y, [
         'Unter <b>Anmeldung einrichten</b>: <b>Übernachtung &amp; Zimmer</b> – Zimmerarten mit <b>Belegung</b> (Personen pro Zimmer = Übernachtungsplätze) '
         'und <b>Betten</b> (höchstens, z. B. 5-Bett-Zimmer mit Belegung 2: im Zimmerplan von Hand bis 5). Schalter <b>„Zimmerart bei der Anmeldung wählen“</b>: '
-        'aus = nur „Übernachtung“ und Wunsch-Zimmerpartner, ein Preis pro Nacht, die Zimmer ordnest du zu. Wunsch-Zimmerpartner, Geschlecht und Rauchen kann ein Admin abschalten.',
+        'aus = nur „Übernachtung“ und Zimmerwünsche, ein Preis pro Nacht, die Zimmer ordnest du zu. Zimmerwünsche, Geschlecht und Rauchen kann ein Admin abschalten.',
+        '<b>Zimmerwünsche</b>: Wer mehrere Personen anmeldet, wird direkt gefragt, <b>wer mit wem in ein Zimmer möchte</b> – alle zusammen, getrennt oder selbst aufgeteilt. Die Antwort ist freiwillig. Für Personen aus anderen Anmeldungen gibt es das Feld „Wunsch-Zimmerpartner“.',
         '<b>Anmeldung</b>: <b>Tagesgäste pro Tag</b> (getrennt von der Übernachtung), <b>„Plätze vergibt die Orga“</b> (Standard) – oder aus: dann automatisch '
         'angemeldet, solange Plätze laut Belegung bzw. Tagesplätze frei sind, danach <b>Warteliste</b> bis zur eingestellten Zahl (0 = keine); ist auch sie voll, '
-        'zeigt die Anmeldeseite „ausgebucht“. <b>Verpflegung &amp; Preise</b>: alle Preise – Übernachtung je Zimmerart oder einer für alle; Verpflegung „immer dabei“ = ein Preis inkl., „wählbar“ = ohne und mit, „keine“ = ohne (für Übernachtung und Tagesgäste getrennt), dazu frei benannte <b>Tarife</b> (z. B. „Vereinsmitglied“ −5 € pro Nacht, „Kind“ −50 %). Dazu das Kürzel für den Verwendungszweck.',
-        '<b>Texte</b>: Infotext, Zahlungsinfo (IBAN, Empfänger) und den <b>Datenschutzhinweis</b> (Vorlage: docs/Datenschutz-Vorlage.md, englisch Privacy-Template.md). '
-        '<b>„Datenschutz-Vorlage einfügen“</b> setzt die Vorlage ins Feld; die offenen [Stellen] sind farbig hinterlegt, „Zur nächsten offenen Stelle“ springt hin. Danach alles in [eckigen Klammern] ausfüllen oder streichen. '
+        'zeigt die Anmeldeseite „ausgebucht“. Vergibt die Orga die Plätze, ist die Zahl ein Richtwert mit Warnung.',
+        '<b>Verpflegung &amp; Preise</b> (ohne Verpflegung nur <b>„Preise“</b>): alle Preise – Übernachtung je Zimmerart oder einer für alle; Verpflegung „immer dabei“ = ein Preis inkl., „wählbar“ = ohne und mit, „keine“ = ohne (für Übernachtung und Tagesgäste getrennt), dazu frei benannte <b>Tarife</b> (z. B. „Vereinsmitglied“ −5 € pro Nacht, „Kind“ −50 %).',
+        '<b>Zahlung</b>: die <b>Zahlungswege</b> (mehrere möglich: Überweisung mit QR-Code für die Banking-App in Euro und der Schweiz, PayPal mit fertigem Betrag im Link, Wero, eigene wie „Bar vor Ort“). Die <b>Kontodaten</b> trägst du nur bei „Überweisung“ ein, die App zeigt sie von selbst in der Zusage und unter „Meine Anmeldung“. Beim <b>Verwendungszweck</b> legst du nur den Anfang fest: Die Nummer der Anmeldung setzt die App immer dazu, auf Wunsch auch den Namen („VPS27-0042 Anna Fliege“). Die <b>Zahlungsinfo</b> ist nur für zusätzliche Hinweise, etwa eine Frist. Zahlungseingänge tragt ihr selbst ein.',
+    ])
+    y = B.breit(y, 'zahlung', 'Anmeldung einrichten › Zahlung: Kontodaten und Verwendungszweck stehen direkt bei „Überweisung“.', 112 * mm)
+    y = bullets(y, [
+        '<b>Texte</b>: Infotext und <b>Datenschutzhinweis</b> (Vorlage: docs/Datenschutz-Vorlage.md, englisch Privacy-Template.md). ',
+        '<b>„Datenschutz-Vorlage einfügen“</b> setzt die Vorlage ins Feld; die offenen [Stellen] sind farbig hinterlegt, „Zur nächsten offenen Stelle“ springt hin. Danach alles in [eckigen Klammern] ausfüllen oder streichen; vieles (Abfragen, Tarife, Mail-Anbieter, Fristen) setzt die App über Platzhalter aus den Einstellungen ein. <b>Alle Vorlagen sind Vorschläge und keine Rechtsberatung:</b> Vor dem Einfügen bestätigst du das. Oben im Text steht dazu eine Zeile in [eckigen Klammern], die du erst löschst, wenn der Text geprüft ist. ',
         'Platzhalter wie <b>{Con}</b>, <b>{Startdatum}</b>, <b>{Enddatum}</b>, <b>{Preise}</b> oder <b>{Löschung Anmeldedaten}</b> setzt die App beim Anzeigen ein. So passen die Texte auch nach „Neue Con aus Vorlage“. '
-        'Antippen eines Platzhalters zeigt, was eingesetzt wird, in welches Feld und an welche Stelle; <b>„übernehmen“</b> fügt ihn ein (oder „direkt einfügen“ ankreuzen), und <b>„Vorschau“</b> zeigt die Texte so, wie Teilnehmende sie sehen.',
+        'Zu sehen sind zuerst die häufigsten, <b>„Alle …“</b> zeigt den Rest. Antippen zeigt, was eingesetzt wird, in welches Feld und an welche Stelle; <b>„übernehmen“</b> fügt ihn ein (oder „direkt einfügen“ ankreuzen), und <b>„Vorschau“</b> zeigt die Texte so, wie Teilnehmende sie sehen – unter „In E-Mails“ auch die ganze Zusage-Mail.',
         '<b>„Wer darf sich anmelden?“</b>: <b>Alle</b> (wer die Adresse kennt), <b>Nur mit Einladung</b> oder <b>Erst Einladung, dann alle</b> – ab „Für alle offen ab“ '
         'öffnet sich die Anmeldung von selbst für die restlichen Plätze; vorher bekommen Eingeladene ohne Anmeldung eine <b>Erinnerung</b> (eine oder mehrere: 1 Woche, 3 Tage, 2 Tage, 1 Tag). Ohne Einladungslink sieht man nur einen Hinweis (mit „Einladung verloren?“); '
         'eine Einladung gilt für eine Anmeldung. Die Orga kann immer selbst eintragen.',
         '<b>„Anmeldung ist offen“</b> einschalten und die Adresse <b>…/c/&lt;kürzel&gt;/anmeldung</b> verteilen (bei „Nur mit Einladung“: Einladungen verschicken). '
         'Darunter zeigt <b>„Stand“</b>, was Teilnehmende gerade sehen – offen bis …, öffnet am …, nur mit Einladung oder „noch Entwurf“.',
-        '<b>Einladungen</b> (Teilnehmende): an frühere Teilnehmende (nur mit deren Einwilligung; wählbar: letzte Con, alle früheren Cons oder eine bestimmte) oder von Hand an einzelne Adressen (auch aus einer <b>Excel- oder CSV-Datei</b>, Vorlage unter „Welches Format?“; <b>„Mailvorschau ansehen“</b> zeigt die Mail) – '
-        'mit dem Haken <b>„Helfer, ohne Kosten“</b>, wenn jemand nichts zahlen soll. Vor dem Versand zeigt eine <b>Prüfseite</b>, was die Anmeldung abfragt '
-        '(mit „ändern“) und was noch fehlt; erst dort „Jetzt verschicken“.',
+    ])
+    y = B.handys(y, [('h-anmeldung', 'Das Formular', 'Vier kurze Schritte: Kontakt, Aufenthalt, Essen, Abschluss.'), ('h-zimmerwahl', 'Wer mit wem ins Zimmer?', 'Ab zwei Übernachtenden: egal, alle zusammen oder selbst aufteilen – auch „zwei zusammen, dritter egal“.'), ('h-meine', 'Nach der Zusage', '„Meine Anmeldung“ zeigt Betrag, Zahlungswege und den fertigen Verwendungszweck.')], .8)
+    y = bullets(y, [
+        '<b>Einladungen</b> (Teilnehmende): an frühere Teilnehmende (nur mit deren Einwilligung; wählbar: letzte Con, alle früheren Cons oder eine bestimmte) oder von Hand an einzelne Adressen (auch aus einer <b>Excel- oder CSV-Datei</b>, Vorlage unter „Welches Format?“; <b>„Mailvorschau ansehen“</b> zeigt die Mail; auf der Prüfseite steht, <b>wer die Einladung bekommt</b> – einzelne Personen lassen sich dort abwählen) – '
+        'mit dem Haken <b>„Helfer, ohne Kosten“</b>, wenn jemand nichts zahlen soll (Begleitpersonen zahlen normal). Vor dem Versand zeigt eine <b>Prüfseite</b>, was die Anmeldung abfragt '
+        '(mit „ändern“) und was noch fehlt; erst dort „Jetzt … verschicken“.',
     ])
     y = sub(y, 'Anmeldungen bearbeiten – in drei Schritten', 40 * mm)
     y = step(y, 1, 'Zu entscheiden',
              'Wer sich anmeldet, bekommt nur eine <b>Eingangsbestätigung</b> (ohne Zahlungsinfos). In <b>Teilnehmende › Anmeldungen</b> steht die '
              'Anmeldung unter „Zu entscheiden“. Allergien sind mit <b>„Allergie!“</b> (Ähren-Symbol) markiert.')
+    y = B.breit(y - 2 * mm, 'anmeldungen', 'Teilnehmende › Anmeldungen: Die Zahlen oben filtern die Liste. Links anhaken, dann erscheinen unten „Zusage“ und „Warteliste“.', 104 * mm)
     y = step(y, 2, 'Zusage oder Warteliste',
-             'Links anhaken, wer kommen kann, dann <b>„Zusage + Zahlungsaufforderung“</b>; wer nicht mehr passt: <b>„Warteliste + Entschuldigung“</b>. '
+             'Links anhaken, wer kommen kann, dann unten <b>„Zusage“</b>; wer nicht mehr passt: <b>„Warteliste“</b>. Es öffnet sich ein Fenster mit dem Mailtext. '
              'Die Texte sind vorausgefüllt und lassen sich als <b>Textbaustein</b> speichern. <b>{Zahlung}</b> setzt Betrag, Verwendungszweck '
-             'und Zahlungstext ein. Helfer bekommen „nichts zu überweisen“.')
+             'und Zahlungstext ein. Helfer bekommen „nichts zu überweisen“. Stehen mehr Personen auf der Warteliste als eingestellt, warnt das Fenster; weitermachen geht trotzdem.')
+    y = B.breit(y - 2 * mm, 'zusage', 'Das Fenster zur Zusage: Der Text ist vorausgefüllt, {Zahlung} setzt Betrag, Konto und Verwendungszweck ein.', 104 * mm)
     y = step(y, 3, 'Bezahlt',
              'Ist das Geld da: bei der Anmeldung <b>„Bezahlt“</b> einschalten. Dann geht automatisch die <b>Zahlungsbestätigung mit dem '
-             'Pinnwand-Zugang</b> raus (Benutzername + Link zum Passwort-Festlegen).')
+             'Pinnwand-Zugang</b> raus (ein Link, der direkt anmeldet).')
     y = bullets(y, [
-        '<b>Helfer, ohne Kosten</b>: Haken bei der Anmeldung – Betrag 0 €, Zugang ohne Zahlung.',
+        '<b>Helfer, ohne Kosten</b>: Schalter je Person in der Anmeldung – sie zahlt nichts, die übrigen zahlen normal. Der Zugang geht an alle zusammen, sobald nichts mehr offen ist.',
+        '<b>Kontoauszug abgleichen</b> (nur Admins): In den Anmeldungen <b>„Kontoauszug abgleichen“</b>, dann die CSV-Datei deiner Bank wählen. Die App ordnet Zahlungen nach Nummer, Name und Betrag zu. Gebucht wird erst, was du geprüft und bestätigt hast. Der Auszug bleibt auf deinem Gerät, doppelt einlesen bucht nichts doppelt.',
+        '<b>Papierkorb</b>: Gelöschte Anmeldungen liegen 30 Tage unter „Mehr Filter“ › <b>„Papierkorb“</b>. <b>„Zurückholen“</b> bringt sie mit Zahlung, Zimmer und Link zurück. Wer die eigene Anmeldung selbst löscht, ist sofort ganz weg.',
         '<b>Stornoregel</b> (Anmeldung › „Kostenlos stornieren bis“, dazu „Danach gilt“): steht auf der Anmeldeseite, in Zusage, Zahlungsbestätigung und beim Stornieren. '
         'Storniert jemand nach dem Bezahlen, zeigt die Anmeldung <b>„Rückzahlung fällig“</b> (vor der Frist) bzw. „nach der Frist“; überweisen musst du selbst, dann '
-        '<b>„Zurückgezahlt“</b> anhaken (auch Teilbetrag). Filter <b>„Rückzahlung offen“</b>.',
-        '<b>Briefsymbol neben jeder Anmeldung</b>: Mail an genau diese Person. <b>„Datenauskunft“</b> (nur Admins): alles zu der Person Gespeicherte (Art. 15 DSGVO), auch die Orga-Bemerkung – erst ansehen, dann verschicken. <b>Rundmail</b>: an alle Zugesagten, alle, die noch nicht bezahlt haben, '
+        '<b>„Zurückgezahlt“</b> anhaken (auch Teilbetrag, mit dem Tag der Überweisung). Filter <b>„Rückzahlung offen“</b>.',
+        '<b>Briefsymbol neben jeder Anmeldung</b>: Mail an genau diese Person.',
+        '<b>„Datenauskunft“</b> (nur Admins): alles zu der Person Gespeicherte (Art. 15 DSGVO), auch die Orga-Bemerkung – erst ansehen, dann verschicken. Teilnehmende fordern sie auch selbst an; unter <b>Einstellungen › Datenauskunft</b> wählst du, ob sie sofort rausgeht oder du erst eine Nachricht bekommst.',
+        '<b>Rundmail</b>: an alle Zugesagten, alle, die noch nicht bezahlt haben, '
         'die Warteliste oder „Zu entscheiden“. Platzhalter wie <b>{Vorname}</b>, <b>{Nummer}</b>, <b>{Con-Datum}</b> werden eingesetzt; '
         'fehlt ein Wert, geht nichts raus und du bekommst eine Meldung. <b>„Mailvorschau ansehen“</b> zeigt die Mail vorher mit einer Beispielperson.',
+        '<b>Anmeldung ändern</b> (nur Admins), z. B. eine Nacht weniger: Anmeldung öffnen, <b>„Bearbeiten“</b>, Nacht abwählen, <b>„Speichern und Hinweis schreiben“</b>. Der Betrag wird neu berechnet, die Mail mit „vorher / jetzt“ liegt bereit – prüfen und abschicken.',
         'Absage: <b>„Stornieren“</b> (Zimmer werden frei). Nachrücken von der Warteliste: anhaken und Zusage schicken, oder <b>„Nachrücken lassen“</b>.',
+        '<b>Reihenfolge der Warteliste</b>: nach dem Zeitpunkt der Anmeldung. Admins sortieren im Filter „Warteliste“ um: am Griff (sechs Punkte) ziehen oder Griff antippen und Pfeiltasten. <b>„Nach Anmeldezeitpunkt sortieren“</b> stellt die alte Reihenfolge wieder her.',
     ])
     y = sub(y, 'Kurz vor der Con')
     y = bullets(y, [
-        '<b>Zimmerplan</b>: <b>„Vorschlag machen“</b> ordnet alle ohne Zimmer automatisch zu – gemeinsame Anmeldungen und Wunsch-Zimmerpartner zusammen, alle anderen nach Geschlecht (nie gemischt), möglichst auch nach Rauchen. '
-        'Vorschlag ansehen, einzelne Zimmer ändern, dann <b>„Vorschlag übernehmen“</b>; erst dann wird gespeichert. Von Hand geht es weiterhin. <b>Küche</b>: Zahlen je Mahlzeit, darüber Allergien, vegan und vegetarisch mit Namen – <b>„Drucken“</b> für die Küche.',
-        '<b>Export &amp; Druck</b>: Teilnehmerliste (mit Kästchen für Ankunft und Schlüssel), Namensschilder (Name und/oder Nickname, wahlweise groß), CSV für Excel. In <b>Anmeldungen</b> und <b>Ankunft</b> filtern die Zahlen oben die Liste per Klick (z. B. Übernachtung, Allergie, „Fehlen noch“).',
-        '<b>Aushang &amp; Orga-Hinweise</b> drucken: Aushang mit QR-Code zur Pinnwand fürs Haus, Orga-Hinweise für Helfer (auf Wunsch mit QR-Code eines Orga-Links).',
-        '<b>Orga-Links</b> (Admin) für Helfer erstellen – mit Bezeichnung, z. B. „Anna“; später mit „Link anzeigen“ wieder abrufbar. Wer den Link öffnet, ist auf dem Gerät im Orga-Modus.',
+        '<b>Zimmerplan</b>: <b>„Vorschlag machen“</b> ordnet alle ohne Zimmer automatisch zu – zuerst so, wie es die Anmeldung wünscht, sonst gemeinsame Anmeldungen und Wunsch-Zimmerpartner zusammen, alle anderen nach Geschlecht (nie gemischt), möglichst auch nach Rauchen. Wer getrennte Zimmer möchte, kommt nie automatisch zusammen; Kinder bleiben bei ihrer Aufsichtsperson. '
+        'Vorschlag ansehen, einzelne Zimmer ändern, dann <b>„Vorschlag übernehmen“</b>; erst dann wird gespeichert. Von Hand geht es weiterhin.',
+    ])
+    y = B.breit(y, 'zimmerplan', 'Teilnehmende › Zimmerplan: „Vorschlag machen“ füllt die Zimmer, geändert wird erst mit „Vorschlag übernehmen“.', 96 * mm)
+    y = bullets(y, [
+        '<b>Küche</b>: Oben steht je Tag und Mahlzeit, wie viele essen, davon vegetarisch, vegan und mit Allergie; Zeile antippen zeigt, wer. Darunter die Allergien nach Gruppen (z. B. „Nüsse – 4 Personen“) und die Ernährungsformen, jeweils mit Tagen; wer es ist, steht unter <b>„Mehr“</b>. <b>„Mit Namen drucken“</b> listet alle einzeln, <b>„Ohne Namen drucken“</b> zeigt Anzahl und Wortlaut der Angaben, aber nicht, wer es ist – z. B. für eine fremde Küche. Die Gruppen entstehen aus Stichworten, entscheidend ist immer der Wortlaut.',
+        '<b>Schwere Allergien</b> klärt ihr vor der Con persönlich mit der Person und der Küche; die Anmeldung bittet Teilnehmende, euch direkt anzusprechen.',
+        '<b>Wie viele gleichzeitig?</b> „Höchstens 2 je Mahlzeit – zusammen 4 verschiedene Personen“ heißt: Über die ganze Con essen vier vegetarisch, aber nie mehr als zwei bei derselben Mahlzeit, zum Beispiel Tagesgäste an verschiedenen Tagen. Wer mehrere Allergien hat, steht in mehreren Zeilen („1 davon auch: Milch“), zählt aber nur einmal.',
+        '<b>So wird gezählt</b> (Essen › Küche, nur Admins stellen um): <b>„Genau nach An- und Abreise“</b> zählt Übernachtende vom Abendessen am Anreisetag bis zum Frühstück am Abreisetag. <b>„Volle Tage“</b> zählt alle, die an einem Tag da sind, bei jeder Mahlzeit dieses Tages – praktisch, wenn die Küche pro Tag eine feste Zahl braucht. Nur wer bei der <b>Essensfrage der Anmeldung</b> „Nein“ sagt, fehlt dann bei dieser Mahlzeit; Essensabfragen der Pinnwand zählen nicht mit.',
+    ])
+    y = B.breit(y, 'kueche', 'Essen › Küche: oben die Zahlen je Mahlzeit, darunter Allergien und Ernährungsformen mit Tagen.', 112 * mm)
+    y = bullets(y, [
+        '<b>Link für die Küche</b> (Essen › Küche, nur Admins): Damit sieht die Küche eine eigene Seite mit Personen je Mahlzeit, Allergien, Gerichten, Kochplan und Einkaufsliste – ohne Anmeldung, nur zum Ansehen und Drucken. Beim Erstellen wählst du <b>„Ohne Namen“</b> (Anzahlen und Wortlaut der Allergien, reicht meistens) oder <b>„Mit Namen“</b> (auch, wer welche Allergie hat – das sind Gesundheitsdaten). Hat jemand einen Namen mit in die Angabe geschrieben, steht dort ohne Namen „[Name]“ oder „[verdeckt – bei der Orga nachfragen]“ – sieh dann in deiner Küchenansicht nach, was gemeint ist. Kontaktdaten sind ebenfalls verdeckt. <b>Vor dem Weitergeben kurz durchsehen:</b> „So stehen die Allergie-Angaben ohne Namen da“ zeigt den Wortlaut; Spitznamen, Tippfehler und Namen anderer Leute erkennt die App nicht. Mit <b>„Ändern“</b> berichtigen Admins eine Angabe dort, unter „Mehr“ oder in der Anmeldung. Den Link kannst du jederzeit sperren; nach dem Ende der Con zeigt er von selbst nichts mehr an.',
+        '<b>Export &amp; Druck</b>: Teilnehmerliste (mit Kästchen für Ankunft und Schlüssel), Namensschilder (Name und/oder Nickname, wahlweise groß), CSV für Excel. In <b>Anmeldungen</b> und <b>Ankunft</b> filtern die Zahlen oben die Liste per Klick (z. B. Übernachtung, Allergie). In langen Listen stehen seltenere Knöpfe hinter <b>„Mehr“</b>.',
+        '<b>Aushang &amp; Orga-Hinweise</b> drucken: Aushang mit QR-Code zur Pinnwand fürs Haus (immer eine Seite, zeigt nur, was die Con nutzt), Orga-Hinweise für Helfer (auf Wunsch mit QR-Code eines Orga-Links).',
+        'Druckst du die Orga-Hinweise mit QR-Code, legt die App dafür selbst einen Orga-Link an, bei jedem Öffnen einen neuen. In der Liste steht dabei, dass er zu einem Ausdruck gehört: Sperrst du ihn, funktioniert der QR-Code auf dem Blatt nicht mehr.',
+        '<b>Orga-Links</b> (Admin) für Helfer erstellen – mit Bezeichnung, z. B. „Anna“; später mit „Link anzeigen“ wieder abrufbar. Wer den Link öffnet, ist auf dem Gerät im Orga-Modus: Hilfe vor Ort, ohne Preise, Rechnungen, Einladungen und Einrichtung.',
     ])
     y = sub(y, 'Während der Con')
     y = bullets(y, [
-        '<b>Ankunft</b> (Teilnehmende): alle alphabetisch – Namen antippen = angekommen, daneben das Zimmer.',
-        'Auf der <b>Pinnwand</b> im Admin-Modus: jeden Tisch bearbeiten, schließen, löschen; Mitspieler eintragen und entfernen (die Warteliste rückt nach); '
+        '<b>Ankunft</b> (Teilnehmende): Wer noch fehlt, steht oben. Namen antippen = angekommen, daneben das Zimmer.',
+        'Auf der <b>Pinnwand</b> im Admin-Modus: jeden Tisch bearbeiten, schließen, löschen; Mitspieler eintragen und entfernen (die Warteliste rückt nach); über das Zahnrad („Verwalten“) einen Regelerklärer wieder austragen; '
         'beim Kneipenquiz Gruppen auslosen. Alles steht im Verlauf als „von Orga“.',
         '<b>Mitteilungen</b>: Ansage an alle, mit Push. <b>Programm</b>: in „Infos“, „Mein Plan“ und Kalender-Abo.',
-        '<b>Essensabfragen</b>: z. B. „Wer isst am Sonntag mittag mit?“ – mit Auswertung für die Küche.',
     ])
+    y = B.breit(y, 'programm', 'Pinnwand › Programm: steht für alle in „Infos“, „Mein Plan“ und im Kalender-Abo.', 74 * mm)
+    y = bullets(y, [
+        '<b>Pinnwand › Spiele &amp; Flohmarkt</b>: mitgebrachte Spiele, Wunschspiele und Angebote durchsuchen, ändern oder entfernen, ohne die Verwaltung zu verlassen. Jedes Spiel hat eine Zeile mit der Zahl der Exemplare („2× mitgebracht“). Eigene Spiele eintragen und Nachrichten schreiben geht auf der Pinnwand.',
+    ])
+    y = B.breit(y, 'spiele', 'Pinnwand › Spiele &amp; Flohmarkt: mitgebrachte Spiele, Wunschspiele und Angebote an einer Stelle prüfen.', 86 * mm)
+    y = bullets(y, [
+        '<b>Essen wird an zwei Stellen abgefragt.</b> Das normale Essen der Con fragt schon die <b>Anmeldung</b> ab: wer mitisst, vegetarisch oder vegan, Allergien. Dafür legst du nichts weiter an.',
+        '<b>Essensabfragen</b> auf der Pinnwand sind für alles, was zusätzlich oder anders ist, z. B. „Pizza statt Abendessen“, gemeinsames Grillen oder ein Restaurantbesuch. Alle auf der Pinnwand sehen sie und antworten mit „Ich esse mit“ oder „Nein, danke“. Wählst du eine Mahlzeit, die schon die Anmeldung abfragt, weist dich das Formular darauf hin.',
+    ])
+    y = B.breit(y, 'essensabfragen', 'Essen › Essensabfragen: links, was die Anmeldung fragt, rechts, wofür die Abfrage auf der Pinnwand da ist.', 92 * mm)
     y = sub(y, 'Wenn ihr euch selbst verpflegt', 70 * mm)
     y = bullets(y, [
         '<b>Essen › Essensplan</b>: „Selbstversorger-Con“ einschalten und je Mahlzeit wählen: gemeinsam kochen, bestellen oder jeder für sich. '
@@ -275,36 +323,73 @@ def build():
         '<b>Admin › Daten nach der Con</b> – ein Fahrplan in vier Schritten, jeder einzeln bestätigt: <b>1. Sensible Daten</b> (direkt nach der Con: Gesundheitsdaten nach Art. 9 DSGVO wie Allergien, Ernährungsform, Rauchen, '
         'dazu Bemerkungen, Geschlecht, „unter 18“, Zimmerwunsch), <b>2. Private Nachrichten</b> (Tisch-Chats, Direkt- und Flohmarkt-Nachrichten, Push-Abos), '
         '<b>3. Anmeldedaten</b> (nach der Abrechnung; Name und E-Mail bleiben nur bei Einwilligung für Einladungen), <b>4. Pinnwand-Daten</b> (wenn die Statistik nicht mehr gebraucht wird). Jeder Schritt geht auch <b>automatisch</b> X Tage nach der Con. '
+        'Die <b>Reihenfolge ist frei</b>, kein Schritt braucht einen anderen. Nach dem Ende der Con gilt: Nach Schritt 2 lassen sich keine neuen Nachrichten schreiben, nach Schritt 4 kann sich niemand mehr neu auf der Pinnwand eintragen. '
         'Teilnehmer-Konten bleiben, bis jemand sie löscht.',
-        'Für die nächste Con: „+ Neue Con“ mit „Einstellungen übernehmen von“.',
+        'Für die nächste Con: „+ Neue Con“ › „Aus einer Vorlage oder früheren Con“.',
     ])
+    y = B.breit(y, 'datenschutz', 'Admin › Daten nach der Con: vier Schritte, jeder einzeln oder automatisch.', 96 * mm)
+    y = sub(y, 'Recht und Regeln')
+    y = bullets(y, [
+        '<b>Land &amp; Recht</b> (Einstellungen): Deutschland, Österreich, Schweiz, Großbritannien, USA oder ein anderes Land. Danach richten sich Vorlagen, Rechnungen, Kontofelder, Papierformat und Hinweise. Eigene Texte und fertige Rechnungen ändern sich nie. '
+        'Je Con unter <b>Verwaltung › Rechtliches</b>: Hinweis zum Widerruf und eine Entscheidungshilfe zur <b>Pauschalreise</b>. Sie fragt nach Übernachtung, Beförderung und Extras: Eine gemietete Jugendherberge mit Verpflegung und eigener Anreise spricht dagegen, eine Kreuzfahrt dafür. Was eine Rechtsberatung braucht, ist in der App mit einer Waage gekennzeichnet; Quellen: docs/Rechtsraeume.md.',
+        '<b>Meldungen</b> (Pinnwand): Teilnehmende und Gäste können Beiträge melden. Orga oder Admin entscheidet und begründet, die App entfernt nichts von selbst. Eine Vorlage für Pinnwand-Regeln liegt daneben.',
+    ])
+    y = sub(y, 'Geld, Rechnungen und Finanzamt')
+    y = bullets(y, [
+        '<b>Währung</b> unter Einstellungen › Name &amp; Farbschema vor der ersten Zahlung oder Rechnung wählen (EUR, CHF, USD oder GBP). Preise werden nicht umgerechnet. Danach bleibt die Währung gesperrt.',
+        '<b>Rechnungen</b> je Con einschalten. Unter Anmeldung › Rechnungen Aussteller und Steuersätze einrichten. Für britische VAT in Fremdwährung den GBP-Kurs mit Datum und Quelle angeben. „Rechnungsvorschau (PDF)“ zeigt den Entwurf ohne Nummernvergabe. PDF-Rechnungen lassen sich mailen und unter „Meine Anmeldung“ herunterladen. Der Kontrollcode dient zum Abgleich auf der Prüfseite.',
+        '<b>Gewinn und Verlust je Con</b>: Mit dem Modul <b>Ausgaben</b> erfasst du unter <b>Admin › Ausgaben</b> die Kosten. Die <b>Gewinn- und Verlustrechnung</b> dort stellt Teilnahmebeiträge und bezahlte Ausgaben gegenüber, dazu ein Ausblick mit den offenen Posten – auch zum Drucken.',
+        '<b>Gewinn und Verlust über alle Cons</b>: Startseite › <b>Einstellungen › Gewinn &amp; Verlust</b>. Wähle <b>Kalenderjahr</b> oder <b>Geschäftsjahr</b> (mit eigenem Startdatum) und ob Zahlungen nach <b>Zahlungsdatum</b> oder nach <b>Beginn der Con</b> zählen. Die Tabelle „Je Con“ zeigt, was welche Con beigetragen hat. Das ersetzt keine Buchführung.',
+    ])
+    y = B.breit(y, 'guv', 'Einstellungen › Gewinn &amp; Verlust: alle Cons eines Jahres auf einen Blick (Beispielzahlen).', 122 * mm)
+    y = bullets(y, [
+        '<b>Einnahmenüberschuss (EÜR) und Buchhaltung</b>: auf derselben Seite oben umschalten. Einnahmen und Ausgaben stehen dann netto da, die Umsatzsteuer getrennt. Vorsteuer trägst du bei der Ausgabe unter „davon Umsatzsteuer“ ein, Zahlungen ans Finanzamt als eigene Kategorie. Für die Steuerberatung gibt es darunter eine <b>Buchungsliste (CSV)</b> und eine <b>DATEV-Datei</b>. Eine Steuererklärung ersetzt das nicht.',
+        '<b>Einstellungen › Daten fürs Finanzamt</b> liefert auch für gelöschte Cons ein ZIP mit Übersicht, Zahlungsdaten, Verlauf, Rechnungen, Positionen, archivierten PDFs und Prüfsummen. Eine Frist in Jahren aktiviert die automatische Löschung. Die Löschsperre schützt einzelne Cons. Klärt die Frist mit eurer Steuerberatung.',
+    ])
+    y = sub(y, 'Sicherung und Störungen')
+    y = bullets(y, [
+        '<b>Datensicherung</b> (Einstellungen › System): Jede Nacht entsteht eine Sicherung, die letzten 7 Tage bleiben. Auf Wunsch schaltet der Haupt-Admin zusätzlich je eine <b>Sicherung pro Monat</b> ein, sie bleibt 6 Monate. Die Datenschutzhinweise passt die App dabei selbst an; selbst formulierte Texte nennt sie dir. Löschst du Daten nach der Con, fallen alle älteren Sicherungen weg. Alle liegen in derselben Datenbank – lade deshalb ab und zu eine herunter, vor allem vor einem Update und direkt vor der Con. Herunterladen und zurückspielen kann nur der Haupt-Admin. Vor dem Zurückspielen siehst du, was dadurch verloren geht. Raumplan-Bilder, Rechnungs-PDFs und Belege sind nicht enthalten.',
+    ])
+    y = B.breit(y, 'sicherung', 'Einstellungen › Datensicherung: von Hand sichern, herunterladen, zurückspielen.', 62 * mm)
+    y = bullets(y, [
+        '<b>Störungen</b> (Einstellungen › System): Stürzt die Seite bei jemandem ab oder scheitert eine automatische Aufgabe, steht es dort und im Überblick, ohne persönliche Daten.',
+        '<b>Verbrauch</b> (Einstellungen › System): zeigt, wie viel bei Cloudflare verbraucht ist, dazu die letzten 7 Tage und die Größe der Datenbank. Den Tarif erkennt die App: Kostenlos zählt der Tag, bei „Workers Paid“ der Abrechnungsmonat. Der Haupt-Admin richtet das einmal ein: „Schlüssel bei Cloudflare anlegen“ antippen, dort bestätigen, Schlüssel kopieren und einfügen. Er darf Statistiken und Abrechnung nur lesen.',
+    ])
+    y = B.breit(y, 'verbrauch', 'Einstellungen › Verbrauch: was heute schon verbraucht ist (Beispielzahlen).', 49 * mm)
+
+    # ---------- Updates ----------
+    y = updates(y, B, heading, text, step, box)
 
     # ---------- Häufige Fragen ----------
     y = heading(y, 'Häufige Fragen', 145 * mm)
     y = table(y, [
         ('Jemand hat keine Zugangs-Mail', 'Teilnehmende › Anmeldungen › Anmeldung öffnen › <b>„Zugang erneut schicken“</b>. Ohne Mailversand zeigt der Knopf '
-                                          'die Links zum Weitergeben.'),
-        ('Passwort vergessen (Teilnehmende)', 'Selbst auf der Pinnwand unter „Anmelden &amp; Benachrichtigungen“ › „Passwort vergessen?“ – oder '
+                                          'die Links zum Weitergeben. Begleitpersonen: an ihre eigene Adresse, sonst in der Mail der anmeldenden Person. '
+                                          'Rot <b>„Mail prüfen“</b>: Adresse abgelehnt. Ändern unter „Bearbeiten“.'),
+        ('Anmelde-Link weg oder abgelaufen', 'Abgelaufenen Link trotzdem antippen oder auf der Pinnwand beim Einloggen „Anmelde-Link per Mail schicken“. Eine Woche vor der Con kommt automatisch ein frischer. Sonst '
                                               '<b>Einstellungen › Teilnehmer-Konten</b> › Zugang zurücksetzen.'),
+        ('Ein Menüpunkt fehlt?', 'Vielleicht ist das Modul dazu aus: <b>Con › Module</b>. Sonst findet <b>„Springe zu …“</b> oben im Menü jeden Bereich.'),
         ('PIN vergessen (ohne Konto)', 'Mit E-Mail selbst über „PIN vergessen?“, sonst <b>Pinnwand › Personen &amp; PINs</b> › Person › '
                                        '„Neue PIN setzen“ (persönlich sagen).'),
         ('Pinnwand nur für Angemeldete?', '<b>Pinnwand › Personen &amp; PINs › „Wer darf auf die Pinnwand?“</b>: automatisch (zu, sobald es eine '
-                                          'Anmeldung gibt), fest zu oder fest offen. Zu: Inhalte sehen nur Angemeldete, Orga und Admins, alle anderen „Einloggen“/„Teilnehmen“. Helfer ohne Anmeldung dort mit „Person anlegen“. '
+                                          'Anmeldung gibt), fest zu oder fest offen. <b>Offen:</b> Jede Person trägt sich mit Name und eigener PIN ein. <b>Zu:</b> Inhalte sehen nur Angemeldete, Orga und Admins, alle anderen „Einloggen“/„Teilnehmen“. Eine PIN brauchen dann nur Helfer und Gäste, die du dort mit „Person anlegen“ einträgst. '
                                           'Wer den Zugang verliert (storniert, gelöscht), fliegt auch aus der Live-Verbindung. Kalender-Links einzelner Partien gehen ohne Anmeldung.'),
-        ('Jemand ohne Handy', 'Am Tisch „Mitspieler“ › aus der Liste wählen. Nicht in der Liste: erst „Person anlegen“.'),
-        ('Falscher Name, Doppeleintrag', '<b>Personen &amp; PINs</b> › Person › „Name ändern“ bzw. „Person löschen“ (Tische der Person bleiben).'),
-        ('Mail geht nicht raus', 'Startseite › Einstellungen › E-Mail-Versand: Testmail schicken – die Meldung sagt, was fehlt (z. B. Passwort, Absender). Über der Tagesgrenze folgt der Rest am nächsten Tag.'),
+        ('Jemand ohne Handy', 'Am Tisch Zahnrad › „Mitspieler verwalten“ › aus der Liste wählen. Nicht in der Liste: erst „Person anlegen“.'),
+        ('Falscher Name, Doppeleintrag', '<b>Personen &amp; PINs</b> › Person › „Name ändern“ bzw. „Person löschen“ (Tische der Person bleiben, der Name dann als Gastgeber auch).'),
+        ('„Server überlastet“ oder „Tageslimit erreicht“', '<b>Überlastet:</b> kurz warten, meist versucht es die Seite selbst noch einmal. <b>Tageslimit:</b> Grenze des kostenlosen Cloudflare-Tarifs. '
+                                       'Bis zur angezeigten Uhrzeit geht nichts mehr, gespeichert bleibt alles. Ohne diese Tagesgrenze: kostenpflichtiger Tarif „Workers Paid“ bei Cloudflare.'),
+        ('Mail geht nicht raus', '<b>Einstellungen › E-Mail-Versand</b>: Testmail schicken – die Meldung sagt, was fehlt. Beim Google-Skript: Code kopieren, im Skript ersetzen, als neue Version bereitstellen, <b>„Verbindung prüfen“</b>. Wartende Mails gehen danach von selbst raus, über der Tagesgrenze am nächsten Tag.'),
         ('Eigenes Passwort vergessen', 'Ein anderer Admin bzw. der Haupt-Admin hilft (neuer Einladungslink). Der Haupt-Admin selbst nutzt '
-                                       'Startseite › Admin › „Passwort vergessen?“ mit dem Einrichtungscode.'),
+                                       'Startseite › Admin › „Passwort vergessen?“ mit dem Einrichtungscode. Beides beendet auch die Sperre nach Fehlversuchen.'),
         ('Handy mit Authenticator weg', 'Bei der Anmeldung den <b>Wiederherstellungscode</b> statt des App-Codes eingeben, danach Zwei-Faktor neu einrichten.'),
-        ('Zahlen vom Vorjahr?', 'Startseite › Einstellungen › <b>Kennzahlen</b> (gesichert, mit Vergleich).'),
-        ('Fehler gefunden, Wunsch?', '<b>Admin › „Bug melden / Wunsch“</b> – möglichst genau beschreiben (was, wo, welches Gerät).'),
-    ], lw=52 * mm)
+        ('Zahlen vom Vorjahr?', 'Startseite › Einstellungen › <b>Kennzahlen</b> (gesichert, mit Vergleich) und <b>Gewinn &amp; Verlust</b> (Einnahmen und Ausgaben je Jahr).'),
+        ('Fehler gefunden, Wunsch?', '<b>Admin › „Bug melden / Wunsch“</b> – möglichst genau beschreiben (was, wo, welches Gerät). Mit E-Mail-Adresse bekommst du direkt eine Antwort.'),
+    ], lw=44 * mm)
 
     y = box(y, 'Sicherheit – bitte immer beachten',
             'Admin-Passwort, Wiederherstellungscode und <b>Orga-Links</b> sind Schlüssel: nie in Gruppen-Chats posten, nicht weitergeben. '
             'Zum Teilen der Pinnwand nur die normale Adresse oder den „Teilen“-Knopf benutzen. Ein verlorener Orga-Link lässt sich unter '
-            '<b>Admin › Orga-Links</b> sofort sperren. Fremde Geräte nach der Arbeit mit „Admin-Modus beenden“ abmelden.')
+            '<b>Admin › Orga-Links</b> sofort sperren. Fremde Geräte nach der Arbeit mit „Abmelden“ abmelden.')
 
     finish_page(); c.showPage(); c.save()
     print('Anleitung für Admins: %d Seiten, unten %.1f mm -> %s' % (page[0], y / mm, OUT))

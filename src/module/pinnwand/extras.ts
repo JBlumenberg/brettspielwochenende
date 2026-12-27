@@ -1,16 +1,19 @@
+import { dropResets } from '../../lock';
 import type { Env } from '../../env';
 import type { Menu } from '../essen/essensplan';
 import { modulesOf } from '../../modulkatalog';
 import { ApiError, json, readBody } from '../../http';
 import { sha256Hex } from '../../crypto';
 import { type ConRow, type PersonRow, bump, logStmt, personOf, range, requireOrga, settingsOf, reauthLive } from '../../con';
+import { mealPlanOf } from '../essen/plan';
 import { line, multiline, nameKey, personName, nickname as nickInput } from '../../rules';
 import { findPerson } from './people';
 import { findByFull, freeDisplayName, fullNameIn, nameModeOf } from '../../names';
 import { logPromoted, waitIds, type TableRow } from './tables';
 import { cookInput, cookSettings, publicCooking } from '../selbstversorger/cooking';
 import { defaultLang, tf } from '../../i18n/i18n';
-import { programmeOf } from './programm';
+import { mealTimeMode, programmeOf } from './programm';
+import { placeText } from './benachrichtigungen';
 
 const fail = (status: number, msg: string, data?: Record<string, unknown>): never => { throw new ApiError(status, msg, data); };
 
@@ -18,10 +21,10 @@ const fail = (status: number, msg: string, data?: Record<string, unknown>): neve
 export const MEALS = ['fruehstueck', 'mittag', 'abend'] as const;
 export async function infosOf(env: Env, con: ConRow) {
   const { results } = await env.DB.prepare('SELECT id, text, created_ms FROM messages WHERE con_id = ? ORDER BY created_ms DESC').bind(con.id).all<{ id: string; text: string; created_ms: number }>();
-  const st = settingsOf(con) as unknown as { essen?: Record<string, Record<string, string>>; mealPlan?: Record<string, string[]>; menu?: Menu };
+  const st = settingsOf(con) as unknown as { essen?: Record<string, Record<string, string>>; mealPlan?: Record<string, string[]>; menu?: Menu; mealTimeMode?: string };
   // Essen bzw. Kochen & Einkaufen aus: diese Teile der Infos fehlen
   const mods = modulesOf(con);
-  return { meldungen: results.map(m => ({ id: m.id, text: m.text, atMs: m.created_ms })), essen: mods.essen ? st.essen || {} : {}, plan: mods.essen ? st.mealPlan || null : null, menu: mods.essen ? st.menu || {} : {},
+  return { meldungen: results.map(m => ({ id: m.id, text: m.text, atMs: m.created_ms })), essen: mods.essen ? st.essen || {} : {}, plan: mods.essen ? mealPlanOf(con) : null, ...(mods.essen && !st.mealPlan ? { planSaved: false } : {}), menu: mods.essen ? st.menu || {} : {}, timeMode: mealTimeMode(st),
     cooking: mods.selbstversorger ? await publicCooking(env, con) : null, programm: await programmeOf(env, con) };
 }
 export async function addMessage(req: Request, env: Env, con: ConRow) {
@@ -78,7 +81,7 @@ export async function ics(_req: Request, env: Env, con: ConRow, url: URL, tableI
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Con-Verwaltung//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
     'UID:' + t.id + '@con-verwaltung', 'DTSTAMP:' + icsDate(now), 'SEQUENCE:' + (Math.floor(now / 1000) % 2147483647),
     'DTSTART:' + icsDate(t.start_ms), 'DTEND:' + icsDate(t.start_ms + t.duration_min * 60e3),
-    'SUMMARY:' + icsText('🎲 ' + t.game + ' (' + con.name + ')'), 'LOCATION:' + icsText([t.room, t.spot].filter(Boolean).join(', ')),
+    'SUMMARY:' + icsText('🎲 ' + t.game + ' (' + con.name + ')'), 'LOCATION:' + icsText(placeText(t, await defaultLang(env)).replace(' · ', ', ')),
     'DESCRIPTION:' + icsText('Spieltisch: ' + con.name + '\nZur Partie: ' + link), 'URL:' + link,
     'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(t.game + ' beginnt in 15 Minuten'), 'TRIGGER:-PT15M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'];
   return new Response(lines.map(icsFold).join('\r\n') + '\r\n', { headers: {
@@ -121,7 +124,7 @@ export async function orgaRemovePin(req: Request, env: Env, con: ConRow, id: str
   const p = await personById(env, con, id);
   if (!p.pin_hash) fail(409, 'Für „' + p.name + '“ ist keine PIN hinterlegt.');
   await env.DB.batch([
-    env.DB.prepare('UPDATE people SET pin_hash = NULL, pin_salt = NULL WHERE id = ?').bind(p.id),
+    env.DB.prepare('UPDATE people SET pin_hash = NULL, pin_salt = NULL WHERE id = ?').bind(p.id), dropResets(env, p.id),
     env.DB.prepare('DELETE FROM person_sessions WHERE person_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM notify_prefs WHERE person_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM runde_gesucht WHERE person_id = ?').bind(p.id),
@@ -134,13 +137,14 @@ export async function orgaRemovePin(req: Request, env: Env, con: ConRow, id: str
 }
 /**
  * Person aus allen Partien, Wartelisten und der Spieleliste entfernen; Warteliste rückt nach.
- * Eröffnete Tische bleiben (die Person bleibt dann als Gastgeber ohne PIN stehen).
+ * Eröffnete Tische bleiben (die Person bleibt dann als Gastgeber ohne PIN stehen). Schon gelöschte Tische zählen nicht: Sie gehen
+ * mit der Person endgültig weg, sonst bliebe ihr Name wegen eines Tisches stehen, den niemand mehr sieht.
  */
 export async function orgaDelete(req: Request, env: Env, con: ConRow, id: string) {
   await requireOrga(req, env, con);
   const p = await personById(env, con, id);
-  const { results: seats } = await env.DB.prepare("SELECT s.table_id, s.kind, t.game FROM seats s JOIN game_tables t ON t.id = s.table_id WHERE s.person_id = ?").bind(p.id).all<{ table_id: string; kind: string; game: string }>();
-  const hosts = await env.DB.prepare('SELECT COUNT(*) AS n FROM game_tables WHERE host_id = ?').bind(p.id).first<{ n: number }>();
+  const { results: seats } = await env.DB.prepare("SELECT s.table_id, s.kind, t.game FROM seats s JOIN game_tables t ON t.id = s.table_id WHERE s.person_id = ? AND t.status != 'deleted'").bind(p.id).all<{ table_id: string; kind: string; game: string }>();
+  const HOSTS = "EXISTS (SELECT 1 FROM game_tables WHERE con_id = ?2 AND host_id = ?1 AND status != 'deleted')";
   const tids = [...new Set(seats.filter(s => s.kind === 'player').map(s => s.table_id))], before = new Map<string, Awaited<ReturnType<typeof waitIds>>>();
   for (const tid of tids) before.set(tid, await waitIds(env, tid));
   const promote = (tid: string) => env.DB.prepare(
@@ -155,7 +159,12 @@ export async function orgaDelete(req: Request, env: Env, con: ConRow, id: string
     env.DB.prepare('DELETE FROM market_items WHERE seller_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM market_messages WHERE buyer_id = ? OR from_id = ?').bind(p.id, p.id),
     env.DB.prepare('DELETE FROM direct_messages WHERE from_id = ? OR to_id = ?').bind(p.id, p.id),
-    hosts?.n ? env.DB.prepare('UPDATE people SET pin_hash = NULL, pin_salt = NULL, email = NULL WHERE id = ?').bind(p.id) : env.DB.prepare('DELETE FROM people WHERE id = ?').bind(p.id),
+    env.DB.prepare('DELETE FROM cook_entries WHERE con_id = ? AND who = ?').bind(con.id, 'p:' + p.id),
+    dropResets(env, p.id),
+    // Erst beim Speichern entscheiden, ob sie noch Gastgeber ist (gerade eröffnete Tische zählen mit)
+    env.DB.prepare('UPDATE people SET pin_hash = NULL, pin_salt = NULL, email = NULL WHERE id = ?').bind(p.id),
+    env.DB.prepare(`DELETE FROM game_tables WHERE con_id = ?2 AND host_id = ?1 AND status = 'deleted' AND NOT ${HOSTS}`).bind(p.id, con.id),
+    env.DB.prepare(`DELETE FROM people WHERE id = ?1 AND NOT ${HOSTS}`).bind(p.id, con.id),
     env.DB.prepare('DELETE FROM person_sessions WHERE person_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM notify_prefs WHERE person_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM runde_gesucht WHERE person_id = ?').bind(p.id),

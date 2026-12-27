@@ -1,3 +1,4 @@
+import { zonedMs, zonedParts } from './tz';
 import { ApiError } from './http';
 
 const bad = (msg: string): never => { throw new ApiError(400, msg); };
@@ -6,7 +7,7 @@ const bad = (msg: string): never => { throw new ApiError(400, msg); };
 export function text(value: unknown, max: number, label: string, required = true): string {
   const v = String(value ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!v && required) bad('Bitte ' + label + ' eingeben.');
-  if ([...v].length > max) bad(label.charAt(0).toUpperCase() + label.slice(1) + ' ist zu lang (max. ' + max + ' Zeichen).');
+  if ([...v].length > max) bad('Bitte ' + label + ' kürzen (höchstens ' + max + ' Zeichen).');
   return v;
 }
 
@@ -35,9 +36,22 @@ export function slug(value: unknown): string {
 
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
 
-export interface ConInput { slug: string; name: string; subtitle: string; firstDay: string; lastDay: string; startTime: string; endTime: string; }
-export function conInput(d: Record<string, unknown>): ConInput {
+export interface ConInput { slug: string; name: string; subtitle: string; place?: string; firstDay: string; lastDay: string; startTime: string; endTime: string; timeZone: string; }
+/** Zeitzone wie „Europe/Berlin“ (Namen der IANA-Liste, keine Kürzel und festen Abstände). */
+export function zone(value: unknown): string {
+  const v = String(value ?? '').trim();
+  if (/^[A-Za-z]+(\/[A-Za-z0-9_+-]+){1,2}$/.test(v) && !v.startsWith('Etc/')) { try { new Intl.DateTimeFormat('en', { timeZone: v }); return v; } catch { /* unbekannt */ } }
+  return bad('Bitte eine Zeitzone aus der Liste wählen.');
+}
+/** tz: gilt, wenn die Eingabe keine Zeitzone nennt. */
+export function conInput(d: Record<string, unknown>, tz = 'Europe/Berlin'): ConInput {
+  tz = d.timeZone === undefined ? tz : zone(d.timeZone);
+  // Ort: gern mehrzeilig wie auf einem Brief (Haus, Straße, PLZ und Ort); leere Zeilen fallen weg
+  const place = d.place === undefined ? undefined : String(d.place ?? '').split(/\r\n?|\n/).map(l => l.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  if (place && place.length > 120) bad('Der Ort darf höchstens 120 Zeichen haben.');
+  if (place && place.split('\n').length > 6) bad('Der Ort darf höchstens 6 Zeilen haben.');
   const c = {
+    place, timeZone: tz,
     slug: slug(d.slug),
     name: text(d.name, 60, 'einen Namen für die Con'),
     subtitle: text(d.subtitle, 200, 'einen Untertitel', false),
@@ -50,6 +64,10 @@ export function conInput(d: Record<string, unknown>): ConInput {
   if (days < 0) bad('Der letzte Con-Tag liegt vor dem ersten.');
   if (days > 13) bad('Eine Con darf höchstens 14 Tage dauern.');
   if (days === 0 && c.endTime <= c.startTime) bad('Das Ende muss nach dem Beginn liegen.');
+  for (const [day, time] of [[c.firstDay, c.startTime], [c.lastDay, c.endTime]]) {
+    const local = zonedParts(zonedMs(day, time, tz), tz);
+    if (local.date !== day || local.clock !== time) bad('Diese Uhrzeit gibt es wegen der Zeitumstellung nicht. Bitte wähle eine andere Uhrzeit.');
+  }
   return c;
 }
 
