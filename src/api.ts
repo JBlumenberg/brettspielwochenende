@@ -7,6 +7,7 @@ import { currency, changeCurrency } from './currency';
 import { isDemo, keepThemeForDemo } from './demo/demo-basis';
 import { rechnungPruefen } from './module/rechnung/echtheit';
 import { applyStmts, deleteTemplate, listTemplates, shiftSnapshot, templateSource } from './vorlagen';
+import { statistik } from './statistik';
 import { captureBeforeDelete, conStats, deleteStats, listStats } from './kennzahlen';
 import pkg from '../package.json';
 import type { Env } from './env';
@@ -30,9 +31,9 @@ import { PBKDF2_ITERATIONS, hashPassword, randomToken, safeEqual, sha256Hex, ver
 import { conInput, password, text } from './validate';
 import { attempt, checkLock, clearFails, clearPrefixStmt, clientIp, giveBack, recordFail } from './lock';
 import { handleConApi } from './conapi';
-import { archiveAtMs, archiveDeleteMonths, asArchived, deleteAtMs, deleteConStmts, dueForArchive, range, reauthAllLive, reauthLive, bump, settingsOf, type ConRow } from './con';
+import { archiveAtMs, archiveDeleteMonths, asArchived, deleteAtMs, deleteConStmts, dueForArchive, endMsOf, reauthAllLive, reauthLive, bump, settingsOf, type ConRow } from './con';
 import { inviteOnly, stateOf } from './module/anmeldung/signup';
-import { loadRegSettings } from './module/anmeldung/registration';
+import { loadRegSettingsOf } from './module/anmeldung/registration';
 import { pushKey } from './module/pinnwand/push';
 import { checkMail, rememberKey, getMailCfg, mailBudget, mailCfg, saveMailCfg, sendMail, testMail } from './mail';
 import { base32Encode, groupSecret, newSecret, otpauthUri, verifyCode } from './totp';
@@ -579,7 +580,7 @@ const routes: Record<string, Handler> = {
     await attempt(env, lk, 20, 864e5, 'Heute wurden schon viele Meldungen geschickt – bitte morgen weiter.');
     if ((await mailBudget(env)) <= 0) throw new ApiError(429, 'Das Tageskontingent für Mails ist aufgebraucht. Bitte morgen noch einmal.');
     const origin = new URL(req.url).origin;
-    await sendMail(env, FEEDBACK_TO, 'Con-Verwaltung: ' + kind + ' – ' + sender, text + '\n\n—\nAbsender / Con: ' + sender + '\nE-Mail für Antworten: ' + (email || 'nicht angegeben') + '\nGerät / Browser: ' + (device || 'nicht angegeben') +
+    await sendMail(env, { kind: 'sonstige' }, FEEDBACK_TO, 'Con-Verwaltung: ' + kind + ' – ' + sender, text + '\n\n—\nAbsender / Con: ' + sender + '\nE-Mail für Antworten: ' + (email || 'nicht angegeben') + '\nGerät / Browser: ' + (device || 'nicht angegeben') +
       '\nTechnisch: ' + (req.headers.get('user-agent') || '').slice(0, 300) + '\nInstanz: ' + ((await instanceName(env)) || '') + ' (' + origin + ') · Version ' + VERSION + ' · Admin: ' + a.username, 'de', email || undefined); // Antwort-an: „Antworten“ im Postfach geht direkt an die meldende Person
     return json({ ok: true });
   },
@@ -611,9 +612,9 @@ const routes: Record<string, Handler> = {
   'POST /api/admin/auskunft/senden': async (req, env) => { await requireAdmin(req, env); return reportSend(req, env); },
   'POST /api/admin/auskunft/erledigt': async (req, env) => { await requireAdmin(req, env); return reportDone(req, env); },
   // Sicherung (nur Admins; Dateien und Zurückspielen nur der Haupt-Admin): Liste, jetzt sichern, herunterladen, hochladen, zurückspielen
-  /** Verbrauch bei Cloudflare: ansehen dürfen alle Admins, den Schlüssel hinterlegen nur der Haupt-Admin. */
+  /** Verbrauch bei Cloudflare bzw. des eigenen Servers: ansehen dürfen alle Admins, Schlüssel oder eigene Grenzen ändern nur der Haupt-Admin. */
   'GET /api/admin/verbrauch': async (req, env) => usageStatus(env, !!(await requireAdmin(req, env)).owner, await langOf(req, env)),
-  'POST /api/admin/verbrauch': async (req, env) => { await requireOwner(req, env, 'Den Schlüssel von Cloudflare hinterlegt nur der Haupt-Admin.'); return saveUsageKey(env, await readBody(req), await langOf(req, env)); },
+  'POST /api/admin/verbrauch': async (req, env) => { await requireOwner(req, env, env.SELF_HOSTED ? 'Die Grenzen für die Verbrauchsanzeige ändert nur der Haupt-Admin.' : 'Den Schlüssel von Cloudflare hinterlegt nur der Haupt-Admin.'); return saveUsageKey(env, await readBody(req), await langOf(req, env)); },
   'GET /api/admin/sicherung': async (req, env) => listBackups(env, !!(await requireAdmin(req, env)).owner),
   'POST /api/admin/sicherung': async (req, env) => backupNow(env, !!(await requireAdmin(req, env)).owner),
   'GET /api/admin/sicherung/vergleich': async (req, env, url) => { await requireAdmin(req, env); return backupPreview(env, url.searchParams.get('id') || ''); },
@@ -675,8 +676,8 @@ const routes: Record<string, Handler> = {
     const results = rows.results.map(c => asArchived(env, c)).filter(c => admin || c.status === 'active');
     const months = admin ? await archiveDeleteMonths(env) : 0;
     // „Anmelden“ auf der Startseite nur, wenn die Anmeldung gerade offen ist und keine Einladung braucht
-    const signup = new Map(await Promise.all(results.filter(c => c.status === 'active' && modulesOf(c).anmeldung && range(c).endMs > Date.now()).map(async c => {
-      const s = await loadRegSettings(env, c), st = stateOf(s, c); return [c.id, st === 'open' && inviteOnly(s, c) ? 'invite' : st] as const; })));
+    const upcoming = results.filter(c => c.status === 'active' && modulesOf(c).anmeldung && endMsOf(c) > Date.now()), regs = await loadRegSettingsOf(env, upcoming);
+    const signup = new Map(upcoming.map(c => { const s = regs.get(c.id)!, st = stateOf(s, c); return [c.id, st === 'open' && inviteOnly(s, c) ? 'invite' : st] as const; }));
     return json({ cons: results.map(c => ({ ...publicCon(c), signup: signup.get(c.id) || null, ...(admin ? { signups: modulesOf(c).anmeldung, logoUrl: settingsOf(c).logoUrl, color: barColor(settingsOf(c).theme), place: settingsOf(c).place, archiveAtMs: archiveAtMs(c), deleteAtMs: deleteAtMs(c, months) } : {}) })),
       ...(admin ? { archiveDeleteMonths: months } : {}) });
   },
@@ -730,6 +731,7 @@ const routes: Record<string, Handler> = {
   /** Gesicherte Con-Vorlagen: Einstellungs-Schnappschuss ohne Personen (bleibt, auch wenn die Con gelöscht wird). Sichern: POST c/<kürzel>/orga/vorlage. */
   'GET /api/admin/vorlagen': async (req, env) => { await requireAdmin(req, env); return listTemplates(env); },
   /** Gesicherte Kennzahlen aller Cons (auch gelöschter); einzeln löschen. */
+  'GET /api/admin/statistik': async (req, env, url) => { await requireAdmin(req, env); return json(await statistik(env, url.searchParams.get('cons'))); },
   'GET /api/admin/kennzahlen': async (req, env) => { await requireAdmin(req, env); return listStats(env); },
   'POST /api/admin/kennzahlen/loeschen': async (req, env) => { await requireAdmin(req, env); return deleteStats(req, env); },
   'POST /api/admin/vorlagen/loeschen': async (req, env) => { await requireAdmin(req, env); return deleteTemplate(req, env); },

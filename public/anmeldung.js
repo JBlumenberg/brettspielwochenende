@@ -1,4 +1,4 @@
-// Anmeldeseite einer Con (/c/<kürzel>/anmeldung) – Phase 9b: Infotext, Formular mit Begleitpersonen, Kosten, „Meine Anmeldung“.
+// Anmeldeseite einer Con (/c/<kürzel>/anmeldung) – Infotext, Formular mit Begleitpersonen, Kosten, „Meine Anmeldung“.
 // Der Schlüssel für „Meine Anmeldung“ kommt aus dem Link (#t=…) und bleibt auf diesem Gerät gespeichert.
 import { plainText, renderRich } from './textformat.js';
 import { rateText, taxOn } from './steuer.js';
@@ -11,6 +11,8 @@ const $ = id => document.getElementById(id);
 const inPreview = () => /^#vorschau(-con)?$/.test(location.hash), PREVIEW = inPreview(), SAVED = location.hash === '#vorschau-con';
 addEventListener('hashchange', () => { if (PREVIEW !== inPreview()) location.reload(); });
 const SLUG = (location.pathname.match(/^\/c\/([a-z0-9-]{3,40})/) || [])[1] || '';
+// „/anmeldung“ ohne Con: Auf der Startseite stehen alle Cons mit offener Anmeldung
+if (!SLUG) { location.replace('/'); await new Promise(() => { /* Seite wechselt */ }); }
 const API = '/api/c/' + SLUG + '/';
 const KEY = 'cv.' + SLUG + '.reg';
 const store = { get: () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } }, set: v => { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch { /* privat */ } } };
@@ -621,7 +623,7 @@ function formEl(edit) {
       !edit && payOn() && F.payWay ? el('p', { class: 'help pay-way' }, el('span', { text: 'Diese Con kostet einen Beitrag. Zahlungsart:' }), ' ', el('b', { text: F.payWay }), F.auto ? null : [' ', el('span', { text: '(erst nach der Zusage)' })]) : null,
       F.demo ? demoNote('Nimm gern eine erfundene Adresse, z. B. anna@example.org. Den Link zu deiner Anmeldung siehst du gleich nach dem Absenden.') : null),
     form.persons.map((p, i) => personEl(p, i)),
-    form.persons.length < F.maxPersons ? el('div', { 'data-step': 1 }, el('button', { class: 'btn btn-soft', type: 'button', onclick: () => { form.persons.push(blankPerson()); renderForm(edit); setTimeout(() => { const c = document.querySelectorAll('.person'); c[c.length - 1]?.querySelector('input')?.focus(); }, 0); } }, '+ Begleitperson hinzufügen')) : null,
+    form.persons.length < F.maxPersons ? el('div', { 'data-step': 1 }, el('button', { class: 'btn btn-soft', type: 'button', onclick: () => { form.persons.push(blankPerson()); renderForm(edit); [...document.querySelectorAll('.person')].pop()?.querySelector('input')?.focus(); } }, '+ Begleitperson hinzufügen')) : null,
     roomsCard(),
     el('div', { class: 'card vw-sec', 'data-step': 4 }, field('Bemerkung an die Orga', inp(() => form.note, v => { form.note = v; }, { multi: true, max: 1000, ph: 'z. B. Anreise erst abends' }), null, 'optional')),
     F.invoicing ? step4(billingCard(edit)) : null,

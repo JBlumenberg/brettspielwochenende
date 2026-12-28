@@ -24,7 +24,7 @@ def build():
     c.setTitle('Con-Verwaltung – Anleitung für Admins'); c.setAuthor('Con-Verwaltung'); c.setSubject('Version ' + VERSION)
     BOTTOM = 22 * mm
     page = [1]
-    logo = logo_image('', {}, str(ROOT / 'public' / 'logo-512.png'))
+    logo = logo_image(ROOT / 'public' / 'logo-512.png')
 
     def finish_page():
         c.setStrokeColor(BORDER); c.setLineWidth(0.8); c.line(M, 17 * mm, W - M, 17 * mm)
@@ -118,7 +118,7 @@ def build():
     y = table(y, [
         ('Startseite', 'Die Adresse eurer Con-Verwaltung (z. B. <b>con-verwaltung.…workers.dev</b>). Hier stehen alle Cons. Als Admin legst du '
                        'hier neue Cons an und veröffentlichst und archivierst sie. Was für alle Cons gilt (E-Mail-Versand, Admins, Konten), steht unter <b>„Einstellungen“</b>. Ganz oben dort führt der <b>Einrichtungsassistent</b> Schritt für Schritt durch die Grundeinstellungen.'),
-        ('Pinnwand einer Con', 'Die Adresse <b>…/c/&lt;kürzel&gt;</b>, z. B. …/c/vps-con-2027. Das sehen die Teilnehmenden: Spieltische, '
+        ('Pinnwand einer Con', 'Die Adresse <b>…/c/&lt;kürzel&gt;</b>, z. B. …/c/spiele-con-2027. Das sehen die Teilnehmenden: Spieltische, '
                                'Infos, Spiele &amp; Flohmarkt. Als Admin kannst du dort jeden Tisch bearbeiten und Leute eintragen.'),
         ('Verwaltung', 'Die Einstellungen einer Con (<b>…/c/&lt;kürzel&gt;/verwaltung</b>). Du kommst über den Knopf <b>„Verwaltung“</b> '
                        'auf der Startseite oder auf der Pinnwand oben über <b>„Verwaltung“</b> hin.'),
@@ -219,7 +219,7 @@ def build():
         'angemeldet, solange Plätze laut Belegung bzw. Tagesplätze frei sind, danach <b>Warteliste</b> bis zur eingestellten Zahl (0 = keine); ist auch sie voll, '
         'zeigt die Anmeldeseite „ausgebucht“. Vergibt die Orga die Plätze, ist die Zahl ein Richtwert mit Warnung.',
         '<b>Verpflegung &amp; Preise</b> (ohne Verpflegung nur <b>„Preise“</b>): alle Preise – Übernachtung je Zimmerart oder einer für alle; Verpflegung „immer dabei“ = ein Preis inkl., „wählbar“ = ohne und mit, „keine“ = ohne (für Übernachtung und Tagesgäste getrennt), dazu frei benannte <b>Tarife</b> (z. B. „Vereinsmitglied“ −5 € pro Nacht, „Kind“ −50 %).',
-        '<b>Zahlung</b>: die <b>Zahlungswege</b> (mehrere möglich: Überweisung mit QR-Code für die Banking-App in Euro und der Schweiz, PayPal mit fertigem Betrag im Link, Wero, eigene wie „Bar vor Ort“). Die <b>Kontodaten</b> trägst du nur bei „Überweisung“ ein, die App zeigt sie von selbst in der Zusage und unter „Meine Anmeldung“. Beim <b>Verwendungszweck</b> legst du nur den Anfang fest: Die Nummer der Anmeldung setzt die App immer dazu, auf Wunsch auch den Namen („VPS27-0042 Anna Fliege“). Die <b>Zahlungsinfo</b> ist nur für zusätzliche Hinweise, etwa eine Frist. Zahlungseingänge tragt ihr selbst ein.',
+        '<b>Zahlung</b>: die <b>Zahlungswege</b> (mehrere möglich: Überweisung mit QR-Code für die Banking-App in Euro und der Schweiz, PayPal mit fertigem Betrag im Link, Wero, eigene wie „Bar vor Ort“). Die <b>Kontodaten</b> trägst du nur bei „Überweisung“ ein, die App zeigt sie von selbst in der Zusage und unter „Meine Anmeldung“. Beim <b>Verwendungszweck</b> legst du nur den Anfang fest: Die Nummer der Anmeldung setzt die App immer dazu, auf Wunsch auch den Namen („SPIEL27-0042 Anna Fliege“). Die <b>Zahlungsinfo</b> ist nur für zusätzliche Hinweise, etwa eine Frist. Zahlungseingänge tragt ihr selbst ein.',
     ])
     y = B.breit(y, 'zahlung', 'Anmeldung einrichten › Zahlung: Kontodaten und Verwendungszweck stehen direkt bei „Überweisung“.', 112 * mm)
     y = bullets(y, [
@@ -275,7 +275,7 @@ def build():
     ])
     y = B.breit(y, 'zimmerplan', 'Teilnehmende › Zimmerplan: „Vorschlag machen“ füllt die Zimmer, geändert wird erst mit „Vorschlag übernehmen“.', 96 * mm)
     y = bullets(y, [
-        '<b>Küche</b>: Oben steht je Tag und Mahlzeit, wie viele essen, davon vegetarisch, vegan und mit Allergie; Zeile antippen zeigt, wer. Darunter die Allergien nach Gruppen (z. B. „Nüsse – 4 Personen“) und die Ernährungsformen, jeweils mit Tagen; wer es ist, steht unter <b>„Mehr“</b>. <b>„Mit Namen drucken“</b> listet alle einzeln, <b>„Ohne Namen drucken“</b> zeigt Anzahl und Wortlaut der Angaben, aber nicht, wer es ist – z. B. für eine fremde Küche. Die Gruppen entstehen aus Stichworten, entscheidend ist immer der Wortlaut.',
+        '<b>Küche</b>: Oben steht je Tag und Mahlzeit, wie viele essen, davon vegetarisch, vegan und mit Allergie; Zeile antippen zeigt, wer. Darunter die Allergien nach Gruppen (z. B. „Nüsse – 4 Personen“) und die Ernährungsformen, jeweils mit Tagen; wer es ist, steht unter <b>„Mehr“</b>. <b>„Mit Namen drucken“</b> listet alle einzeln, <b>„Ohne Namen drucken“</b> zeigt Anzahl und Wortlaut der Angaben, aber nicht, wer es ist – z. B. für eine fremde Küche. Jeder Ausdruck holt vorher den neuesten Stand; die Uhrzeit steht oben auf dem Blatt. Die Gruppen entstehen aus Stichworten, entscheidend ist immer der Wortlaut.',
         '<b>Schwere Allergien</b> klärt ihr vor der Con persönlich mit der Person und der Küche; die Anmeldung bittet Teilnehmende, euch direkt anzusprechen.',
         '<b>Wie viele gleichzeitig?</b> „Höchstens 2 je Mahlzeit – zusammen 4 verschiedene Personen“ heißt: Über die ganze Con essen vier vegetarisch, aber nie mehr als zwei bei derselben Mahlzeit, zum Beispiel Tagesgäste an verschiedenen Tagen. Wer mehrere Allergien hat, steht in mehreren Zeilen („1 davon auch: Milch“), zählt aber nur einmal.',
         '<b>So wird gezählt</b> (Essen › Küche, nur Admins stellen um): <b>„Genau nach An- und Abreise“</b> zählt Übernachtende vom Abendessen am Anreisetag bis zum Frühstück am Abreisetag. <b>„Volle Tage“</b> zählt alle, die an einem Tag da sind, bei jeder Mahlzeit dieses Tages – praktisch, wenn die Küche pro Tag eine feste Zahl braucht. Nur wer bei der <b>Essensfrage der Anmeldung</b> „Nein“ sagt, fehlt dann bei dieser Mahlzeit; Essensabfragen der Pinnwand zählen nicht mit.',
@@ -346,16 +346,23 @@ def build():
         '<b>Einnahmenüberschuss (EÜR) und Buchhaltung</b>: auf derselben Seite oben umschalten. Einnahmen und Ausgaben stehen dann netto da, die Umsatzsteuer getrennt. Vorsteuer trägst du bei der Ausgabe unter „davon Umsatzsteuer“ ein, Zahlungen ans Finanzamt als eigene Kategorie. Für die Steuerberatung gibt es darunter eine <b>Buchungsliste (CSV)</b> und eine <b>DATEV-Datei</b>. Eine Steuererklärung ersetzt das nicht.',
         '<b>Einstellungen › Daten fürs Finanzamt</b> liefert auch für gelöschte Cons ein ZIP mit Übersicht, Zahlungsdaten, Verlauf, Rechnungen, Positionen, archivierten PDFs und Prüfsummen. Eine Frist in Jahren aktiviert die automatische Löschung. Die Löschsperre schützt einzelne Cons. Klärt die Frist mit eurer Steuerberatung.',
     ])
+    y = sub(y, 'Statistiken')
+    y = bullets(y, [
+        '<b>Einstellungen › Statistiken</b>: oben wählen, was zählt: alle Cons, eine einzelne oder <b>„Eigene Auswahl …“</b>, zum Beispiel ohne Test-Cons. Der Link „Statistiken dieser Con“ im Überblick führt direkt dorthin. Es sind nur Zahlen, keine Namen.',
+        '<b>Nützlich</b>: Zusagen, Warteliste, Einladungen und was daraus wurde, wie früh sich Leute anmelden, Betten, bezahlte Anmeldungen, Partien und beliebte Spiele. <b>Nerdkram</b>: E-Mails nach Art und Monat, Uhrzeiten, Stunden am Spieltisch, Rekorde. '
+        '<b>Gesichert</b>: Zahlen vergangener Cons, die auch nach dem Löschen der Daten bleiben, mit Vergleich. Alles gibt es auch als CSV für Excel.',
+    ])
+    y = B.breit(y, 'statistik', 'Einstellungen › Statistiken: der Reiter „Nützlich“ (Beispielzahlen).', 96 * mm)
     y = sub(y, 'Sicherung und Störungen')
     y = bullets(y, [
         '<b>Datensicherung</b> (Einstellungen › System): Jede Nacht entsteht eine Sicherung, die letzten 7 Tage bleiben. Auf Wunsch schaltet der Haupt-Admin zusätzlich je eine <b>Sicherung pro Monat</b> ein, sie bleibt 6 Monate. Die Datenschutzhinweise passt die App dabei selbst an; selbst formulierte Texte nennt sie dir. Löschst du Daten nach der Con, fallen alle älteren Sicherungen weg. Alle liegen in derselben Datenbank – lade deshalb ab und zu eine herunter, vor allem vor einem Update und direkt vor der Con. Herunterladen und zurückspielen kann nur der Haupt-Admin. Vor dem Zurückspielen siehst du, was dadurch verloren geht. Raumplan-Bilder, Rechnungs-PDFs und Belege sind nicht enthalten.',
     ])
-    y = B.breit(y, 'sicherung', 'Einstellungen › Datensicherung: von Hand sichern, herunterladen, zurückspielen.', 62 * mm)
+    y = B.breit(y, 'sicherung', 'Einstellungen › Datensicherung: von Hand sichern, herunterladen, zurückspielen.', 56 * mm)
     y = bullets(y, [
         '<b>Störungen</b> (Einstellungen › System): Stürzt die Seite bei jemandem ab oder scheitert eine automatische Aufgabe, steht es dort und im Überblick, ohne persönliche Daten.',
-        '<b>Verbrauch</b> (Einstellungen › System): zeigt, wie viel bei Cloudflare verbraucht ist, dazu die letzten 7 Tage und die Größe der Datenbank. Den Tarif erkennt die App: Kostenlos zählt der Tag, bei „Workers Paid“ der Abrechnungsmonat. Der Haupt-Admin richtet das einmal ein: „Schlüssel bei Cloudflare anlegen“ antippen, dort bestätigen, Schlüssel kopieren und einfügen. Er darf Statistiken und Abrechnung nur lesen.',
+        '<b>Verbrauch</b> (Einstellungen › System): zeigt, wie viel bei Cloudflare verbraucht ist, dazu die letzten 7 Tage und die Größe der Datenbank. Den Tarif erkennt die App: Kostenlos zählt der Tag, bei „Workers Paid“ der Abrechnungsmonat. Der Haupt-Admin richtet das einmal ein: „Schlüssel bei Cloudflare anlegen“ antippen, dort bestätigen, Schlüssel kopieren und einfügen. Er darf Statistiken und Abrechnung nur lesen. Auf dem eigenen Server zählt die App selbst mit; Grenzen kannst du dort selbst eintragen.',
     ])
-    y = B.breit(y, 'verbrauch', 'Einstellungen › Verbrauch: was heute schon verbraucht ist (Beispielzahlen).', 49 * mm)
+    y = B.breit(y, 'verbrauch', 'Einstellungen › Verbrauch: was heute schon verbraucht ist (Beispielzahlen).', 45 * mm)
 
     # ---------- Updates ----------
     y = updates(y, B, heading, text, step, box)
@@ -382,7 +389,7 @@ def build():
         ('Eigenes Passwort vergessen', 'Ein anderer Admin bzw. der Haupt-Admin hilft (neuer Einladungslink). Der Haupt-Admin selbst nutzt '
                                        'Startseite › Admin › „Passwort vergessen?“ mit dem Einrichtungscode. Beides beendet auch die Sperre nach Fehlversuchen.'),
         ('Handy mit Authenticator weg', 'Bei der Anmeldung den <b>Wiederherstellungscode</b> statt des App-Codes eingeben, danach Zwei-Faktor neu einrichten.'),
-        ('Zahlen vom Vorjahr?', 'Startseite › Einstellungen › <b>Kennzahlen</b> (gesichert, mit Vergleich) und <b>Gewinn &amp; Verlust</b> (Einnahmen und Ausgaben je Jahr).'),
+        ('Zahlen vom Vorjahr?', 'Startseite › Einstellungen › <b>Statistiken</b> (Reiter „Gesichert“, mit Vergleich) und <b>Gewinn &amp; Verlust</b> (Einnahmen und Ausgaben je Jahr).'),
         ('Fehler gefunden, Wunsch?', '<b>Admin › „Bug melden / Wunsch“</b> – möglichst genau beschreiben (was, wo, welches Gerät). Mit E-Mail-Adresse bekommst du direkt eine Antwort.'),
     ], lw=44 * mm)
 

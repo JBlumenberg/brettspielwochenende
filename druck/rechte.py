@@ -63,7 +63,7 @@ ROWS = [
     ('Con planen', 'Planning the con', ''),
     ('Zeitraum, Aussehen, Module, Anmeldung, Zimmerarten, Texte, Preise, Tarife', 'Dates, appearance, modules, registration, room types, texts, prices, rates', '00011'),
     ('Zahlung (Zahlungswege, Konto), Rechtliches, Regeln für die Pinnwand', 'Payment (options, account), legal matters, rules for the board', '00011'),
-    ('Rechnungen, Ausgaben, Gewinn &amp; Verlust, Kennzahlen, Daten fürs Finanzamt', 'Invoices, expenses, profit &amp; loss, key figures, data for the tax office', '00011'),
+    ('Rechnungen, Ausgaben, Gewinn &amp; Verlust, Statistiken, Daten fürs Finanzamt', 'Invoices, expenses, profit &amp; loss, statistics, data for the tax office', '00011'),
     ('Orga-Links und Küchen-Links erstellen und sperren; Protokoll', 'Create and revoke organiser and kitchen links; log', '00011'),
     ('Cons anlegen, veröffentlichen, archivieren, löschen; Daten nach der Con löschen', 'Create, publish, archive and delete cons; delete data after the con', '00011'),
     ('Ganze Con-Verwaltung', 'The whole of Con-Verwaltung', ''),
@@ -71,8 +71,8 @@ ROWS = [
     ('Teilnehmer-Konten, Datenauskunft, Störungen, „Jetzt sichern“', 'Participant accounts, data requests, incidents, “Back up now”', '00011'),
     ('Updates einspielen (braucht den Zugang zum GitHub-Projekt)', 'Install updates (needs access to the GitHub project)', '00001'),
     ('Sicherungen herunterladen, hochladen, löschen, zurückspielen; Monatssicherungen einschalten', 'Download, upload, delete and restore backups; switch on monthly backups', '00001'),
-    ('Verbrauch bei Cloudflare ansehen', 'See the usage at Cloudflare', '00011'),
-    ('Lese-Schlüssel für die Verbrauchsanzeige hinterlegen', 'Add the read-only token for the usage page', '00001'),
+    ('Verbrauch ansehen', 'See the usage', '00011'),
+    ('Verbrauch: Lese-Schlüssel oder eigene Grenzen eintragen', 'Usage: add the read-only token or your own limits', '00001'),
     ('Admins einladen und entfernen', 'Invite and remove admins', '00001'),
 ]
 

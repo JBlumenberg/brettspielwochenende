@@ -83,6 +83,10 @@ test('„Update verfügbar“ steht für den Haupt-Admin oben auf jeder Seite un
   for (const x of SITES) { await p.goto(x); await expect(p.locator('#leiste')).toBeVisible(); await p.waitForTimeout(250); await expect(up).toHaveCount(0); }
 });
 
+test('„Was neu ist“ öffnet die Änderungsliste in der Sprache der Seite', async ({ open }) => {
+  for (const [lang, file] of [['de', 'CHANGELOG.md'], ['en', 'CHANGELOG.en.md']]) { const p = await open('admin', '/#/einstellungen/updates', { lang }); await expect(p.locator('a[href*=CHANGELOG]').first()).toHaveAttribute('href', new RegExp('/blob/main/' + file.replace(/\./g, '\\.') + '$')); }
+});
+
 test('„Update verfügbar“ sehen weder Gäste noch andere Admins', async ({ open }) => {
   const other = (await api('demo/login', {})).token; expect(other).toBeTruthy();
   for (const [role, o] of [['gast', {}], ['person', {}], ['admin', { storage: { 'cv.adminToken': other } }]]) {
@@ -182,6 +186,42 @@ test('Schnell weitergeklickt: Eine verspätete Antwort überschreibt die neue Se
     await p.evaluate(h => { location.hash = h; }, hash); await asked; await p.evaluate(() => { location.hash = '#/'; }); await expect(p.locator('.section-h').first()).toBeVisible();
     const done = p.waitForResponse(route); hold(); await done; await p.waitForTimeout(400); await expect(p.locator('main')).not.toContainText('Schritt 1 von'); await expect(p.locator('.section-h').first()).toBeVisible(); await p.unroute(route);
   }
+});
+
+test('Einrichtungsassistent: Standort der Datenbank zuerst, mit Schritten für die EU; Region in Klartext, außerhalb Europas als Warnung', async ({ open }) => {
+  const p = await open('admin', '/#/'); let region = 'WEUR', jurisdiction = '';
+  await p.route('**/api/admin/verbrauch', r => r.fulfill({ json: { owner: true, configured: false, region, place: { WEUR: 'Westeuropa', ENAM: 'Osten Nordamerikas' }[region] || '', jurisdiction, limits: {}, size: 1, sizeLimit: 5e8 } }));
+  await p.goto('/#/einrichtung'); await expect(p.getByRole('heading', { name: 'Standort der Datenbank' })).toBeVisible(); await expect(p.locator('#wiz-region')).toHaveText('Eure Datenbank läuft gerade hier: Westeuropa.');
+  await p.locator('#wiz-eu summary').click(); await expect(p.locator('ol.wiz-eu li')).toHaveCount(5); await expect(p.locator('.wiz-code')).toContainText('con-verwaltung-eu');
+  expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await p.getByRole('button', { name: 'Weiter' }).click(); await expect(p.getByRole('heading', { name: 'Land, Sprache und Farben' })).toBeVisible();
+  region = 'ENAM'; await p.getByRole('button', { name: 'Zurück' }).click(); await p.reload(); await expect(p.locator('#wiz-region')).toHaveClass('warn'); await expect(p.locator('#wiz-region')).toContainText('Osten Nordamerikas');
+  region = ''; await p.reload(); await expect(p.getByRole('heading', { name: 'Standort der Datenbank' })).toBeVisible(); await expect(p.locator('#wiz-region')).toHaveCount(0);
+  // Beim Veröffentlichen nachgesehen: fest in der EU = nichts zu tun; nicht festgelegt = klar gesagt
+  jurisdiction = 'eu'; await p.reload(); await expect(p.locator('.wiz-done')).toHaveText('Eure Datenbank liegt fest in der EU.'); await expect(p.locator('#wiz-eu')).toHaveCount(0);
+  await p.goto('/#/einstellungen/verbrauch'); await expect(p.locator('.set-body')).toContainText('Standort: fest in der EU.');
+  jurisdiction = 'none'; region = 'WEUR'; await p.goto('/#/einrichtung'); await p.reload(); await expect(p.locator('.wiz')).toContainText('Fest auf die EU beschränkt ist sie nicht.'); await expect(p.locator('#wiz-eu')).toHaveCount(1);
+  await p.goto('/#/einstellungen/verbrauch'); await expect(p.locator('.set-body')).toContainText('Standort zurzeit: Westeuropa. Fest auf die EU beschränkt ist die Datenbank nicht.');
+});
+
+test('E-Mail-Versand: Proton Mail mit Server, Port und Schritten schon ausgefüllt, Absender folgt dem Benutzernamen', async ({ open }) => {
+  const p = await open('admin', '/#/einstellungen/mail'); await p.goto('/#/e-mail-versand'); await p.getByText('Eigenes Postfach (SMTP)').first().click();
+  await p.locator('select').filter({ has: p.locator('option[value=proton]') }).selectOption('proton');
+  await expect(p.getByLabel(/^Postausgangsserver/)).toHaveValue('smtp.protonmail.ch'); await expect(p.getByLabel(/^Port und Verschlüsselung/)).toHaveValue('587'); await expect(p.locator('main')).toContainText('SMTP-Token');
+  await expect(p.getByRole('link', { name: 'Proton-Hilfe: SMTP-Token anlegen' })).toHaveAttribute('href', 'https://proton.me/de/support/smtp-submission');
+  await p.getByPlaceholder(/^deine Adresse mit eigener Domain/).fill('orga@eure-con.de'); await expect(p.locator('#mail-from')).toHaveValue('orga@eure-con.de'); expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test('E-Mail-Versand: alle Postfach-Anbieter stehen in Schritt 1, ein Tipp wählt aus und führt zur Anleitung', async ({ open }) => {
+  const p = await open('admin', '/#/e-mail-versand'), pv = p.locator('.mail-pv'); await expect(pv.locator('button')).toHaveText(['GMX', 'WEB.DE', 'T-Online (Telekom)', 'Gmail', 'Posteo', 'Proton Mail', 'Anderer Anbieter']);
+  await pv.getByRole('button', { name: 'Proton Mail' }).click(); await expect(pv.getByRole('button', { name: 'Proton Mail' })).toHaveAttribute('aria-pressed', 'true'); await expect(p.locator('input[name=mailway]').first()).toBeChecked();
+  await expect(p.locator('#mail-step2')).toBeFocused(); await expect(p.locator('#mail-step2')).toBeInViewport(); await expect(p.getByLabel(/^Postausgangsserver/)).toHaveValue('smtp.protonmail.ch'); await expect(p.locator('select').first()).toHaveValue('proton');
+  await pv.getByRole('button', { name: 'Anderer Anbieter' }).click(); await expect(p.getByLabel(/^Postausgangsserver/)).toHaveValue(''); await expect(pv.locator('[aria-pressed=true]')).toHaveCount(1);
+  await p.getByLabel(/^Name des Anbieters/).fill('IONOS'); await pv.getByRole('button', { name: 'GMX' }).click(); await expect(p.getByLabel(/^Name des Anbieters/)).toHaveCount(0); await pv.getByRole('button', { name: 'Anderer Anbieter' }).click(); await expect(p.getByLabel(/^Name des Anbieters/)).toHaveValue('IONOS'); await expect(p.locator('main')).toContainText('Vorschlag für IONOS: 100');
+  // gespeichert: der Name steht oben und in den Einstellungen
+  await p.route('**/api/admin/mail', r => r.fulfill({ json: { configured: true, perDayDefaults: {}, kind: 'smtp', preset: 'other', label: 'IONOS', host: 'smtp.ionos.de', port: 465, security: 'tls', user: 'a@b.de', from: 'a@b.de', perDay: 100, hasSecret: true } }));
+  await p.reload(); await expect(p.locator('main .note').first()).toContainText('Zurzeit eingerichtet: IONOS'); await p.goto('/#/einstellungen/mail'); await expect(p.locator('main')).toContainText('Eingerichtet: IONOS · höchstens 100 am Tag'); await p.unrouteAll(); await p.goto('/#/e-mail-versand'); await expect(pv).toBeVisible();
+  for (const width of [320, 375, 768]) { await p.setViewportSize({ width, height: 700 }); expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'Breite ' + width).toBeLessThanOrEqual(0); } await clean(p);
 });
 
 /* Verbindung bricht mitten in der Antwort ab: Das zählt als Verbindungsfehler, nie als leere Antwort. */
@@ -338,6 +378,35 @@ test('Allergien: der Ausdruck ohne Namen verliert keine Angabe und nennt niemand
   await f.locator('.reg-steps button').first().click(); await f.locator('button:visible', { hasText: 'Begleitperson hinzufügen' }).click(); await expect(f.locator('.person')).toHaveCount(2); await expect(f.locator('.reg-al')).toHaveCount(1);
   const o = await open('gast', '/c/' + ohneEssen + '/anmeldung'); await expect(o.locator('[data-k=email]').first()).toBeVisible(); await expect(o.locator('.reg-al')).toHaveCount(0);
 });
+test('Küche: Ausdrucke holen immer den neuesten Stand; ohne Verbindung steht die alte Uhrzeit mit Hinweis darauf', async ({ open }) => {
+  const slug = await eigene(1, { meals: { offered: true, nightRule: 'optional', dayRule: 'optional', prices: {} } }), K = 'c/' + slug + '/', day = (await api(K + 'anmeldung')).con.firstDay;
+  const neu = async (firstName, allergies) => { await api(K + 'anmeldung', { email: firstName.toLowerCase() + '@example.org', inviteOk: false, persons: [{ firstName, lastName: 'Probe', stay: 'day', days: [day], meals: true, allergies }] });
+    const r = (await api(K + 'orga/anmeldung/liste', undefined, admin())).registrations.find(x => x.persons[0].firstName === firstName); await api(K + 'orga/anmeldung/entscheiden', { ids: [r.id], decision: 'zusage', subject: 'Zusage', body: 'Hallo {Vorname}, du bist dabei.' }, admin()); };
+  await neu('Olga', 'Sellerie');
+  const p = await open('admin', '/c/' + slug + '/verwaltung#kueche', { allow: [503] }), box = p.locator('.allergy-list').first(); await expect(box).toContainText('Sellerie');
+  const { key } = await api(K + 'orga/kueche/links', { names: false, label: 'Test' }, admin()), k = await open('gast', '/c/' + slug + '/kueche#k=' + key, { allow: [503] }); await expect(k.locator('main')).toContainText('Sellerie');
+  for (const x of [p, k]) await x.evaluate(() => { const o = window.open.bind(window); window.open = (...a) => { const w = o(...a); if (w) w.print = () => {}; return w; }; });
+  const print = async (x, label) => { const [w] = await Promise.all([x.waitForEvent('popup'), x.getByRole('button', { name: label, exact: true }).click()]); await expect(w.locator('h1')).toBeVisible(); const t = await w.locator('body').innerText(); await w.close(); return t; };
+  await p.locator('#k-print summary').click(); await neu('Paul', 'Lupine'); await expect(box).not.toContainText('Lupine'); // die offene Seite kennt Paul noch nicht
+  for (const [x, label] of [[p, 'Ohne Namen drucken'], [p, 'Mit Namen drucken'], [k, 'Übersicht drucken']]) { const t = await print(x, label); expect(t).toContain('Lupine'); expect(t).not.toContain('Achtung'); }
+  await expect(box).toContainText('Lupine'); await expect(k.locator('main')).toContainText('Lupine');
+  await expect(p.locator('#k-print')).toHaveAttribute('open', ''); // aufgeklappte Liste bleibt beim Neuladen offen
+  for (const x of [p, k]) await x.route(/\/(orga\/)?kueche$/, r => r.request().resourceType() === 'document' ? r.fallback() : r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Kurz überlastet"}' }));
+  await neu('Rita', 'Sesam');
+  for (const [x, label] of [[p, 'Ohne Namen drucken'], [k, 'Übersicht drucken']]) { const t = await print(x, label); expect(t).toMatch(/Achtung: Stand von .+\. Der neueste Stand ließ sich gerade nicht laden\./); expect(t).toContain('Lupine'); expect(t).not.toContain('Sesam'); }
+});
+test('Kochplan und Einkaufsliste: beide Ausdrucke öffnen sich mit Uhrzeit, in der Verwaltung und über den Küchen-Link', async ({ open }) => {
+  const slug = await eigene(1, { meals: { offered: true, nightRule: 'optional', dayRule: 'optional', prices: {} } }), K = 'c/' + slug + '/', day = (await api(K + 'anmeldung')).con.firstDay;
+  await api(K + 'orga/meals', { essen: { [day]: { abend: '18:00' } }, selfCater: true }, admin());
+  await api(K + 'orga/kochen/rezept', { day, meal: 'abend', title: 'Nudeln mit Tomaten', base: 4, target: 'alle', items: [{ name: 'Nudeln', amount: '500', unit: 'g' }], steps: ['Wasser kochen'] }, admin());
+  const { key } = await api(K + 'orga/kueche/links', { names: false, label: 'Test' }, admin()), p = await open('admin', '/c/' + slug + '/verwaltung#kochen'), k = await open('gast', '/c/' + slug + '/kueche#k=' + key);
+  for (const [x, labels] of [[p, ['Einkaufsliste drucken', 'Kochplan & Bestellungen drucken']], [k, ['Einkaufsliste drucken', 'Kochplan drucken']]]) for (const label of labels) {
+    await expect(x.getByRole('button', { name: label, exact: true })).toBeVisible(); await x.evaluate(() => { window.__o ||= window.open.bind(window); window.open = (...a) => { const w = window.__o(...a); if (w) w.print = () => {}; return w; }; });
+    const [w] = await Promise.all([x.waitForEvent('popup'), x.getByRole('button', { name: label, exact: true }).click()]); await expect(w.locator('h1')).toContainText(label.startsWith('Einkauf') ? 'Einkaufsliste – ' : 'Kochplan und Bestellungen – ');
+    const t = await w.locator('body').innerText(); expect(t).toMatch(/Stand \d{1,2}\.\d{1,2}\.\d{4}, \d{2}:\d{2}/); expect(t).not.toMatch(/undefined|\{\*\}|Achtung: Stand/); expect(t).toContain('Nudeln'); await w.close();
+  }
+  await clean(p); await clean(k);
+});
 test('Küche: gleiche Allergien in einer Zeile mit Anzahl, Namen und Tage erst unter „Mehr“', async ({ open }) => {
   const p = await open('admin', '/c/demo/verwaltung#kueche'), box = p.locator('.allergy-list').first(), row = box.locator('.al > li', { hasText: 'Nüsse' }).first();
   await expect(row).toContainText(/\d+ Person/); await expect(row.locator('.al-name').first()).toBeHidden(); await row.locator('.zl-b').click(); await expect(row.locator('.al-name').first()).toBeVisible(); await expect(row.locator('.al-p small').first()).toContainText(/(Mo|Di|Mi|Do|Fr|Sa|So)/);
@@ -445,7 +514,7 @@ test('Protokoll: Suche auf Englisch, der Cursor bleibt beim Tippen im Feld', asy
 
 test('Anmeldung: Aufsichtsperson folgt der Namenskorrektur, gleiche Vornamen in den Kosten unterscheidbar', async ({ open }) => {
   const p = await open('gast', '/c/demo/anmeldung'), a = p.locator('.person').nth(0), b = p.locator('.person').nth(1), set = async (x, f, l) => { await x.locator('[data-k=first]').fill(f); await x.locator('[data-k=last]').fill(l); }, ward = b.locator('[data-k=guardian]');
-  await p.locator('button', { hasText: 'Begleitperson hinzufügen' }).click(); await expect(b.locator('[data-k=first]')).toBeFocused(); await set(a, 'Mira', 'Somer'); await set(b, 'Mira', 'Klein'); await b.locator('input[aria-label="Unter 18"]').check({ force: true });
+  await p.locator('button', { hasText: 'Begleitperson hinzufügen' }).click(); await expect(b.locator('[data-k=first]')).toBeFocused(); await set(a, 'Mira', 'Somer'); await set(b, 'Mira', 'Klein'); const u18 = b.locator('input[aria-label="Unter 18"]'); await u18.evaluate(e => e.scrollIntoView({ block: 'center' })); await u18.check({ force: true }); // sonst liegt er je nach Schrift unter der festen Leiste
   await expect(ward).toHaveValue('Mira Somer'); await a.locator('[data-k=last]').fill('Sommer'); await expect(ward).toHaveValue('Mira Sommer');
   await a.locator('[data-k=first]').fill('Ina'); await expect(ward).toHaveValue('Ina Sommer');
   // Selbst eingetragener Name bleibt
@@ -525,8 +594,8 @@ test('Farb-Vorschau: „Hell“ ist beim Öffnen auch im dunklen Modus hell, und
 
 test('Zahlung: eigener Bereich, Verwendungszweck mit Beispiel, Kontodaten stehen nicht doppelt', async ({ open }) => {
   const { slug } = await laufend([]), p = await open('admin', '/c/' + slug + '/verwaltung#zahlung'), t = p.locator('main .rich-ed textarea'), ex = p.locator('.pay-ref .ref-ex'); await p.locator('#pay-iban').waitFor();
-  await p.locator('[data-rule=refPrefix]').fill('vps con 27'); await expect(ex).toContainText('VPSCON27-0042'); await p.locator('[data-rule=refPrefix]').blur(); await expect(p.locator('[data-rule=refPrefix]')).toHaveValue('VPSCON27');
-  const name = p.locator('.pay-ref').getByRole('switch'); if (!(await name.isChecked())) await name.click(); await expect(ex).toContainText('VPSCON27-0042 Anna Beispiel');
+  await p.locator('[data-rule=refPrefix]').fill('spiele 27'); await expect(ex).toContainText('SPIELE27-0042'); await p.locator('[data-rule=refPrefix]').blur(); await expect(p.locator('[data-rule=refPrefix]')).toHaveValue('SPIELE27');
+  const name = p.locator('.pay-ref').getByRole('switch'); if (!(await name.isChecked())) await name.click(); await expect(ex).toContainText('SPIELE27-0042 Anna Beispiel');
   await p.fill('#pay-holder', 'Testverein e. V.'); await p.fill('#pay-iban', 'DE89 3704 0044 0532 0130 00');
   await t.fill('Bitte überweise.\nEmpfänger: Testverein e. V.\nIBAN: DE89370400440532013000\nVerwendungszweck: {Verwendungszweck}\nFrist: 14 Tage.'); await expect(p.locator('.pay-found')).toContainText('stehen doppelt'); await clean(p);
   await p.locator('.pay-found button').click(); await expect(t).toHaveValue('Bitte überweise.\nFrist: 14 Tage.'); await expect(p.locator('.pay-found')).toBeHidden();
@@ -550,9 +619,56 @@ test('Zahlungsart auf der Anmeldeseite: folgt jeder Eingabe, nennt Unfertiges un
   for (const n of [15, 14, 12, 13, 9, 8, 10, 11, 3, 2, 6, 7, 5, 4, 1]) { // alle 15 mit möglichst wenigen Klicks: von einer zur nächsten ändert sich fast immer nur ein Schalter
     for (const [i, k] of keys.entries()) if (await way(k).isChecked() !== !!(n >> i & 1)) await way(k).click();
     const names = ['Überweisung', 'PayPal', 'Wero', 'Bar vor Ort'].filter((_, i) => n >> i & 1), soll = names.length < 2 ? names[0] : names.slice(0, -1).join(', ') + ' oder ' + names.at(-1); await steht(soll);
-    await p.locator('button:visible', { hasText: /^Speichern$/ }).first().click(); await expect.poll(async () => (await api('c/' + slug + '/anmeldung')).payWay).toBe(soll);
+    await p.locator('button:visible', { hasText: /^Speichern$/ }).first().click(); await expect(p.locator('#savebar')).toBeHidden(); expect((await api('c/' + slug + '/anmeldung')).payWay).toBe(soll);
   }
   await p.locator('summary', { hasText: 'selbst formulieren' }).click(); await p.locator('[data-rule=payWay]').fill('Nur bar'); await steht('Nur bar'); await p.locator('[data-rule=payWay]').fill(''); await steht('Überweisung'); await clean(p);
+});
+
+test('Beim Speichern nimmt der Bereich nichts an, bis die Antwort da ist – nichts Getipptes geht unbemerkt verloren', async ({ open }) => {
+  const slug = await eigene(1, { payTransfer: true }), p = await open('admin', '/c/' + slug + '/verwaltung#zahlung', { allow: [500] }), info = p.locator('[data-rule=paymentText], textarea').first(); await p.locator('.pay-ways').waitFor();
+  let los, halt = new Promise(r => { los = r; }), kaputt = false; await p.route('**/orga/anmeldung/einstellungen', async r => { await halt; return kaputt ? r.fulfill({ status: 500, json: { error: 'Probefehler' } }) : r.continue(); });
+  await info.fill('Bitte bis Ende Mai.'); await p.locator('#save').click();
+  await expect(p.locator('#save-state')).toHaveText('Wird gespeichert …'); await expect(p.locator('#main')).toHaveAttribute('inert', ''); await expect(p.locator('#save')).toBeDisabled();
+  await p.evaluate(() => document.querySelector('#main textarea').focus()); await p.keyboard.type('verloren'); await expect(info).toHaveValue('Bitte bis Ende Mai.');
+  los(); await expect(p.locator('#savebar')).toBeHidden(); await expect(p.locator('#main')).not.toHaveAttribute('inert'); await info.fill('Bitte bis Ende Juni.');
+  kaputt = true; await p.locator('#save').click(); await expect(p.locator('#save-state')).toContainText('Probefehler'); await expect(p.locator('#main')).not.toHaveAttribute('inert'); await expect(info).toHaveValue('Bitte bis Ende Juni.'); await expect(p.locator('#save')).toBeEnabled(); // Fehler: alles bleibt stehen
+});
+
+test('Demo-Leiste: Einklappen sitzt links in derselben Ecke wie das Ausklappen, auch mit der Tastatur', async ({ open }) => {
+  const p = await open('gast', '/c/demo/anmeldung', { storage: { 'cv.demo.barMin': '0' } }), bar = p.locator('.demo-bar'), tog = p.locator('.demo-tog'); await expect(tog).toBeVisible();
+  const box = await tog.boundingBox(); expect(box.x).toBeLessThan(24); expect(box.y).toBeLessThan(24); await clean(p);
+  await tog.click(); await expect(bar).toHaveClass(/demo-min/); await expect(tog).toBeHidden(); expect((await bar.boundingBox()).x).toBe(0); await expect(bar).toBeFocused();
+  await p.keyboard.press('Enter'); await expect(bar).not.toHaveClass(/demo-min/); await expect(tog).toBeFocused(); await p.keyboard.press('Enter'); await expect(bar).toHaveClass(/demo-min/);
+});
+
+test('Topmenü: Allgemeines und gewählte Con sind durch eine Linie getrennt, jede Beschriftung passt in ihren Knopf', async ({ open }, info) => {
+  test.skip(info.project.name.endsWith('-quer'), 'Breite wird hier selbst gesetzt');
+  for (const lang of ['de', 'en']) { const p = await open('admin', V, { lang }), sep = p.locator('.ls-sep'); await expect(sep).toBeVisible();
+    for (const width of [280, 320, 344, 360, 375, 390, 430, 479, 480, 768, 999, 1000, 1300]) {
+      await p.setViewportSize({ width, height: 800 }); await p.waitForTimeout(60);
+      const r = await p.evaluate(() => { const R = e => e.getBoundingClientRect(), s = R(document.querySelector('.ls-sep')), b = [...document.querySelectorAll('.ls-in .ls-b')].filter(e => e.offsetParent);
+        return { links: s.left - R(document.querySelector('#ls-einstellungen')).right, rechts: R(document.querySelector('.ls-con')).left - s.right, raus: b.filter(e => R(e).right > innerWidth).length, schmal: Math.min(...b.map(e => R(e).width)), text: R(document.querySelector('#ls-cons .ls-t')).width > 2,
+          eng: b.filter(e => !e.classList.contains('ls-pick')).filter(e => { const t = e.querySelector('.ls-t'), g = document.createRange(); g.selectNodeContents(t); const q = g.getBoundingClientRect(); return R(t).width > 2 && (q.left < R(e).left || q.right > R(e).right); }).map(e => e.textContent) }; });
+      const wo = lang + ' ' + width; expect(r.links, wo).toBeGreaterThan(1); expect(r.rechts, wo).toBeGreaterThan(1); expect(r.eng, wo).toEqual([]); expect(r.raus, wo).toBe(0); expect(r.schmal, wo).toBeGreaterThan(35); expect(r.text, wo).toBe(width >= 310); // darunter nur Symbole
+    } await p.context().close(); }
+});
+
+test('Küche: Tage und Mahlzeiten stehen in einer Zeile, kein Wort zerbricht – vom schmalen Handy bis zum Tablet neben dem Menü', async ({ open }, info) => {
+  test.skip(info.project.name !== 'chrome-handy', 'Breite wird hier selbst gesetzt');
+  for (const lang of ['de', 'en']) {
+    const p = await open('admin', V + '#kueche', { view: { locale: lang === 'en' ? 'en-GB' : 'de-DE' } }); await p.context().addCookies([{ name: 'cv_lang', value: lang, url: new URL(p.url()).origin }]); await p.reload();
+    await p.locator('main .ko-day').first().waitFor(); expect(await p.locator('main .ko-top .ko-c').count()).toBe(3); // vegetarisch, vegan, Allergie: die engste Fassung
+    for (const width of [320, 344, 360, 375, 390, 412, 430, 431, 480, 560, 768, 820, 1024, 1280]) {
+      await p.setViewportSize({ width, height: 700 });
+      const two = await p.locator('main .ko-t > h3, main .ko-t > b').evaluateAll(l => l.filter(x => { const g = document.createRange(); g.selectNodeContents(x); return new Set([...g.getClientRects()].map(q => Math.round(q.top))).size > 1; }).map(x => x.textContent));
+      expect(two, lang + ' ' + width).toEqual([]);
+      const broken = await p.locator('main .ko-day .ko-t').evaluateAll(l => l.flatMap(x => { const out = [], w = document.createTreeWalker(x, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) for (const m of n.data.matchAll(/[^\s–-]+/g)) { const g = document.createRange(); g.setStart(n, m.index); g.setEnd(n, m.index + m[0].length); if (new Set([...g.getClientRects()].map(q => Math.round(q.top))).size > 1) out.push(m[0]); } return out; }));
+      expect(broken, lang + ' ' + width).toEqual([]);
+      // Zahlen stehen unter ihrer Spalte
+      const off = await p.locator('main .ko').evaluate(k => { const right = x => Math.round(x.getBoundingClientRect().right), head = [...k.querySelectorAll('.ko-top .ko-n, .ko-top .ko-c')].map(right); return [...k.querySelectorAll('.ko-day .ko-r')].filter(z => [...z.querySelectorAll(':scope > .ko-n, :scope > .ko-c')].some((x, i) => Math.abs(right(x) - head[i]) > 1)).length; });
+      expect(off, lang + ' ' + width).toBe(0); await clean(p);
+    }
+  }
 });
 
 test('Küche: Zahlen je Tag, volle Tage umschalten, Küchen-Link zeigt dasselbe; Essensabfragen erklären den Unterschied zur Anmeldung', async ({ open }) => {
@@ -638,10 +754,10 @@ test('Einladung ohne frühere Con: keine „Letzte Con“ und kein „Alle früh
   const slug = await eigene();
   const p = await open('admin', '/logo.svg');
   await p.route('**/orga/einladungen', async r => { const a = await r.fetch(), d = await a.json();
-    await r.fulfill({ response: a, json: { ...d, sources: [{ slug: 'spaeter', name: 'VPS Con 2027', firstDay: tag(400), lastDay: tag(401), consented: 1, open: 1, registered: 0, earlier: false }], last: '', all: null } }); });
+    await r.fulfill({ response: a, json: { ...d, sources: [{ slug: 'spaeter', name: 'Spiele-Con 2027', firstDay: tag(400), lastDay: tag(401), consented: 1, open: 1, registered: 0, earlier: false }], last: '', all: null } }); });
   await p.goto('/c/' + slug + '/verwaltung#einladungen');
   await expect(p.locator('input[name=inv-scope]')).toHaveCount(1); await expect(p.locator('input[name=inv-scope][value=one]')).toBeChecked();
-  await expect(p.locator('main')).not.toContainText(/Letzte Con|Alle früheren Cons/); await expect(p.locator('main')).toContainText('VPS Con 2027'); await clean(p);
+  await expect(p.locator('main')).not.toContainText(/Letzte Con|Alle früheren Cons/); await expect(p.locator('main')).toContainText('Spiele-Con 2027'); await clean(p);
 });
 
 test('Pinnwand: Fußtext nennt den passenden Weg zurück, eigene Felder mit Doppelpunkt, ein Strich bleibt weg', async ({ open }) => {
@@ -687,7 +803,7 @@ test('Verbrauch: Balken und Säulen, Einrichten mit Konto-ID, Schlüssel entfern
   // Säulen: Höhe = Anteil an der Tagesgrenze, über der Grenze nicht höher als die Linie
   const h = await p.locator('.vb-col').evaluateAll(l => l.map(x => Math.round(x.getBoundingClientRect().height))), top = h[4]; expect(h[5] / top).toBeCloseTo(0.92, 1); expect(h[6] / top).toBeCloseTo(0.79, 1); expect(h[0]).toBeLessThan(5);
   // Mit der Tastatur: Safari gibt einem angeklickten Auswahlpunkt keinen Fokus. Er muss nach dem Neuzeichnen auf dem gewählten Punkt bleiben
-  await p.locator('#vb-m-written').focus(); await p.keyboard.press('Space'); await expect(p.locator('#vb-m-written')).toBeChecked(); await expect(p.locator('#vb-m-written')).toBeFocused(); await expect(p.locator('.vb-limit')).toHaveText('Tageslimit: 100.000'); await expect(p.locator('.vb-cols li').last()).toContainText('96 %');
+  await p.locator('#vb-m-written').focus(); await p.keyboard.press('Space'); await expect(p.locator('#vb-m-written')).toBeChecked(); await expect(p.locator('#vb-m-written')).toBeFocused(); await expect(p.locator('.vb-limit')).toContainText('Tageslimit: 100.000'); await expect(p.locator('.vb-cols li').last()).toContainText('96 %');
   expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   p.on('dialog', d => d.accept()); await p.getByRole('button', { name: 'Schlüssel entfernen' }).click(); await expect(p.locator('#vb-key')).toBeVisible(); expect(sent[2]).toEqual({ off: true });
 });
@@ -749,4 +865,16 @@ test('Allergie-Angabe ändern: in der Küche berichtigen, die Einordnung steht d
   await expect(p.locator('details#k-print li', { hasText: text })).toHaveCount(1); await clean(p);
   await p.goto(V + '#anmeldungen'); await expect(p.locator('.allergy-tag').first()).toBeVisible(); await p.locator('main details').evaluateAll(l => l.forEach(d => { d.open = true; }));
   await expect(p.locator('.per', { hasText: name }).locator('.allergy-box').first()).toContainText(text); await clean(p);
+});
+test('Adresse ohne Con: Verwaltung und Anmeldung führen zur Startseite statt in eine Sackgasse', async ({ open }) => {
+  for (const [who, path] of [['gast', '/verwaltung'], ['gast', '/anmeldung'], ['admin', '/verwaltung']]) {
+    const p = await open(who, path); await expect.poll(() => new URL(p.url()).pathname, { message: who + ' ' + path }).toBe('/'); await expect(p.locator('main')).toContainText('Demo'); await clean(p);
+  }
+});
+test('Pinnwand: Filterzeile endet auf schmalen Handys am Rand, Textknöpfe unten sind mit dem Finger gut zu treffen', async ({ open }) => {
+  const p = await open('admin', '/c/demo'), touch = await p.evaluate(() => matchMedia('(pointer:coarse)').matches); await expect(p.locator('#open-rules')).toBeAttached();
+  for (const width of [320, 340, 359, 360, 375, 768, 1024]) {
+    await p.setViewportSize({ width, height: 700 }); expect(await p.locator('.f-row').evaluate(e => Math.round(e.getBoundingClientRect().right) - innerWidth), 'Breite ' + width).toBeLessThanOrEqual(0);
+    if (touch || width <= 760) for (const id of ['#open-rules', '#open-device']) expect(await p.locator(id).evaluate(e => e.getBoundingClientRect().height), id + ' ' + width).toBeGreaterThanOrEqual(44);
+  }
 });

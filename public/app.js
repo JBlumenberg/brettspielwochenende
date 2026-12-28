@@ -1,4 +1,4 @@
-// Con-Verwaltung – Oberfläche (Phase 1: Einrichtung, Admin-Anmeldung, Cons anlegen und auflisten)
+// Con-Verwaltung – Startseite und Einstellungen (Einrichtung, Admin-Anmeldung, Cons anlegen und auflisten)
 const $ = id => document.getElementById(id);
 import { backupBeforeUpdate, backupSection, incidentSection, reportSection } from './system.js';
 import { usageSection } from './verbrauch.js';
@@ -9,7 +9,7 @@ import { landOf } from './laender.js';
 import { draftNote, landFacts, landRechtSection, landSelect } from './land-recht.js';
 import { instanceSections } from './verwaltung-instanz.js';
 import { protokollSection } from './verwaltung-protokoll.js';
-import { statsSection } from './kennzahlen.js';
+import { statistikSection } from './statistik.js';
 import { finanzamtSection } from './verwaltung-finanzamt.js';
 import { guvSection } from './guv.js';
 import { setupWizard, newConWizard, startWizard, wizBackLink } from './assistent.js';
@@ -81,8 +81,8 @@ const say = p => { const C = window.CV; return !C?.T ? p.text : p.args && p.args
 liveNumbers(document, say);
 function conFields(prefix, tz) {
   const f = (id, label, input, help) => el('div', { class: 'f' }, el('label', { for: prefix + id }, ...label), input, help ? el('p', { class: 'help', text: help }) : null);
-  const name = el('input', { type: 'text', id: prefix + 'name', maxlength: 60, placeholder: 'z. B. VPS Con 2027', autocomplete: 'off', required: true });
-  const slug = el('input', { type: 'text', id: prefix + 'slug', maxlength: 40, placeholder: 'z. B. vps-2027', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', required: true });
+  const name = el('input', { type: 'text', id: prefix + 'name', maxlength: 60, placeholder: 'z. B. Spiele-Con 2027', autocomplete: 'off', required: true });
+  const slug = el('input', { type: 'text', id: prefix + 'slug', maxlength: 40, placeholder: 'z. B. spiele-2027', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', required: true });
   let slugTouched = false, timesTouched = false;
   slug.addEventListener('input', () => { slugTouched = true; });
   name.addEventListener('input', () => { if (!slugTouched) slug.value = slugify(name.value); });
@@ -97,7 +97,7 @@ function conFields(prefix, tz) {
   const zone = zoneSelect(tz || deviceZone(), null, { id: prefix + 'zone', class: 'wiz-select' });
   const nodes = [
     f('name', ['Name der Con'], name),
-    f('slug', ['Kürzel für die Adresse'], slug, 'Erscheint in der Adresse, z. B. …/c/vps-2027. Kleinbuchstaben, Ziffern, Bindestriche.'),
+    f('slug', ['Kürzel für die Adresse'], slug, 'Erscheint in der Adresse, z. B. …/c/spiele-2027. Kleinbuchstaben, Ziffern, Bindestriche.'),
     f('sub', ['Untertitel ', el('span', { class: 'opt', text: '(optional)' })], sub),
     f('place', ['Ort ', el('span', { class: 'opt', text: '(optional)' })], place, 'Wird in Texten und E-Mails für {Con-Ort} eingesetzt. Mit Enter beginnt eine neue Zeile.'),
     el('div', { class: 'grid2' }, f('from', ['Erster Tag'], from), f('start', ['Beginn'], start)),
@@ -137,7 +137,7 @@ function renderSetup(main) {
   const err = el('div', { class: 'err', role: 'alert' });
   const bar = el('div', { class: 'steps', 'aria-hidden': 'true' }, el('span'), el('span'));
   const code = el('input', { type: 'password', id: 's-code', autocomplete: 'off', required: true });
-  const inst = el('input', { type: 'text', id: 's-inst', maxlength: 60, placeholder: 'z. B. VPS Spieletreffen', autocomplete: 'off', required: true });
+  const inst = el('input', { type: 'text', id: 's-inst', maxlength: 60, placeholder: 'z. B. Spieletreffen Musterstadt', autocomplete: 'off', required: true });
   const user = el('input', { type: 'text', id: 's-user', maxlength: 32, autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'z. B. flo', required: true });
   const pw = el('input', { type: 'password', id: 's-pw', autocomplete: 'new-password', required: true });
   const pw2 = el('input', { type: 'password', id: 's-pw2', autocomplete: 'new-password', required: true });
@@ -319,7 +319,7 @@ function updateCard(quiet, full) {
     if (quiet && !repo && !isNew) return; // fragt der Einrichtungsassistent
     // Ohne neue Version nur zeigen, solange die Update-Funktion noch nicht eingerichtet ist (Projekt unbekannt oder Workflow fehlt)
     hide(!isNew && !!repo);
-    const news = () => a('https://github.com/' + UPSTREAM + '/blob/main/CHANGELOG.md', 'Was neu ist');
+    const news = () => a('https://github.com/' + UPSTREAM + '/blob/main/CHANGELOG' + (window.CV?.lang === 'en' ? '.en' : '') + '.md', 'Was neu ist');
     const head = full
       ? el('div', { style: 'display:grid;gap:8px' }, el('h2', { style: 'margin:0;font-size:18px', text: isNew ? 'Neue Version ' + p.version + ' verfügbar' : p ? '✓ Du hast die neueste Version' : 'Neueste Version unbekannt' }),
           el('div', null, 'Installiert: ' + status.version + ' · ', news()),
@@ -400,7 +400,7 @@ function mailCard() {
     st, el('div', { class: 'row', style: 'justify-content:flex-start' }, go));
   api('admin/mail').then(r => {
     if (r.configured) {
-      st.replaceChildren(el('span', { style: 'display:inline-flex;align-items:center;gap:8px;background:var(--brand-soft);color:var(--brand-ink);font-weight:700;border-radius:999px;padding:6px 14px' }, el('span', { 'aria-hidden': 'true', style: 'font-size:18px', text: '✓' }), 'Eingerichtet: ' + (KIND_NAME[r.kind] || 'E-Mail') + ' · höchstens ' + r.perDay + ' am Tag'));
+      st.replaceChildren(el('span', { style: 'display:inline-flex;align-items:center;gap:8px;background:var(--brand-soft);color:var(--brand-ink);font-weight:700;border-radius:999px;padding:6px 14px' }, el('span', { 'aria-hidden': 'true', style: 'font-size:18px', text: '✓' }), 'Eingerichtet: ' + mailName(r) + ' · höchstens ' + r.perDay + ' am Tag'));
       go.textContent = 'E-Mail-Versand ändern'; go.className = 'btn btn-ghost btn-sm';
     } else st.textContent = 'Noch nicht eingerichtet.';
   }).catch(e => { st.textContent = e.message; });
@@ -432,7 +432,7 @@ const LAW = landOf(window.CV_LAND);
 const SETTINGS_GROUPS = [
   ['Auftritt', ['allgemein', 'sprache', 'land', 'impressum'], '🎨'],
   ['Zugang & Konten', ['zugang', 'admins', 'konten', 'auskunft'], '🔒'],
-  ['Finanzen & Zahlen', ['guv', 'finanzamt', 'zahlungen', 'kennzahlen'], '💶'],
+  ['Finanzen & Zahlen', ['guv', 'finanzamt', 'zahlungen', 'statistik'], '💶'],
   ['System', ['mail', 'sicherung', 'stoerungen', 'updates', 'verbrauch', 'leistung', 'archiv', 'protokoll'], '⚙️'],
 ];
 /** Demo-Admin: Karte nur ansehen – Eingaben gesperrt, ein Hinweis sagt es dazu. Links bleiben benutzbar. Für alle anderen unverändert. */
@@ -445,7 +445,7 @@ function viewOnly(card) {
 }
 function settingsSections() {
   if (SETTINGS) return SETTINGS;
-  const kit = { el, rootApi, toast, help, field, viewOnly, render: rerenderSettings, token: () => adminToken, isOwner: () => !!(status && status.owner), instanceName: () => (status && status.instanceName) || '', theme: () => (status && status.theme) || '' };
+  const kit = { el, rootApi, toast, help, field, viewOnly, render: rerenderSettings, token: () => adminToken, isOwner: () => !!(status && status.owner), instanceName: () => (status && status.instanceName) || '', theme: () => (status && status.theme) || '', cons: () => cons };
   const proto = protokollSection({ ...kit, SLUG: '' });
   const byId = Object.fromEntries([
     { id: 'allgemein', ic: '🏷️', title: 'Name & Farbschema', sub: 'Name der Seite, Währung, Farben der Startseite', render: () => el('div', { class: 'vw-sec' }, viewOnly(nameCard()), viewOnly(currencyCard()), themeCard()) },
@@ -453,7 +453,7 @@ function settingsSections() {
     landRechtSection(kit),
     { id: 'impressum', ic: '📄', title: LAW.page, sub: LAW.pageMust ? 'Pflichtangaben für Startseite, Pinnwand und Anmeldung' : 'Wer hinter den Seiten steht und wie man euch erreicht', render: () => viewOnly(impressumCard()) },
     ...instanceSections(kit),
-    guvSection(kit), finanzamtSection(kit), statsSection(kit), backupSection(kit), incidentSection(kit), reportSection(kit), usageSection(kit),
+    guvSection(kit), finanzamtSection(kit), statistikSection(kit), backupSection(kit), incidentSection(kit), reportSection(kit), usageSection(kit),
     { id: 'zahlungen', ic: '🧾', title: 'Zahlungsunterlagen', sub: 'Zahlungen aus gelöschten Anmeldungen', render: paymentsCard, real: true },
     { id: 'mail', ic: '✉️', title: 'E-Mail-Versand', sub: 'Postfach oder Versanddienst für alle Mails', render: mailCard },
     { id: 'updates', ic: '🔄', title: 'Updates', sub: 'Installierte Version und wie neue Versionen zu dir kommen', render: () => updateCard(false, true), real: true },
@@ -488,6 +488,10 @@ function settingsNav(nav, list, cur) {
 /** Einstellungen: Bereiche links in Gruppen, Inhalt rechts – wie in der Verwaltung einer Con. Am Handy erst die Liste, dann der Bereich. */
 function renderSettings(main, id) {
   if (!adminToken) { location.hash = '#/'; return; }
+  // Alte Adresse „kennzahlen“ → Reiter „Gesichert“; „statistik/<Kürzel>“ → Statistiken mit dieser Con
+  if (id === 'kennzahlen' || id.startsWith('statistik/')) {
+    const st = settingsSections().find(x => x.id === 'statistik'); st.open(id); history.replaceState(null, '', st.home); id = 'statistik';
+  }
   const list = settingsSections().filter(x => !(x.real && demoAdmin) && !(x.cloud && window.CV_SELF)); // Demo: Updates, Leistung, Archiv und Zahlungsunterlagen nur für den echten Admin
   const cur = list.find(x => x.id === id) || (id === 'system' && list.find(x => x.area === 'System')) || list[0];
   const onList = !id && small.matches; // Handy: nur die Liste, noch kein Bereich gewählt
@@ -817,7 +821,7 @@ function timeCard() {
 
 /* ---------- E-Mail-Versand einrichten: Weg wählen, Schritt für Schritt, erst testen, dann speichern ---------- */
 const MAIL_WAYS = [
-  { kind: 'smtp', title: 'Eigenes Postfach (SMTP)', sub: 'GMX, WEB.DE, T-Online, Gmail, Posteo oder das Postfach eures Vereins bzw. Webhosters. Die Mails kommen von dieser Adresse. Etwa 5 Minuten.' },
+  { kind: 'smtp', title: 'Eigenes Postfach (SMTP)', sub: 'Ein vorhandenes Postfach, auch das eures Vereins oder Webhosters. Die Mails kommen von dieser Adresse. Etwa 5 Minuten.' },
   { kind: 'brevo', title: 'Brevo', sub: 'Versanddienst mit Servern in der EU. Gratis bis 300 Mails am Tag, gute Zustellung. Konto anlegen und Absender bestätigen, etwa 10 Minuten.' },
   { kind: 'mailjet', title: 'Mailjet', sub: 'Versanddienst aus Frankreich. Gratis bis 200 Mails am Tag (6.000 im Monat). Konto anlegen und Absender bestätigen, etwa 10 Minuten.' },
   { kind: 'mailgun', title: 'Mailgun', sub: 'Versanddienst mit EU-Region. Gratis bis 100 Mails am Tag. Braucht eine eigene Domain mit DNS-Einträgen – eher für Erfahrene.' },
@@ -839,6 +843,12 @@ const SMTP_PRESETS = {
     links: [['App-Passwort anlegen (nach der Anmeldung)', 'https://myaccount.google.com/apppasswords'], ['Google-Hilfe zu App-Passwörtern', 'https://support.google.com/accounts/answer/185833?hl=de']] },
   posteo: { name: 'Posteo', host: 'posteo.de', port: 465, security: 'tls', lock: true, user: 'deine Posteo-Adresse', pass: 'dein Posteo-Passwort',
     steps: [], links: [['Posteo-Hilfe: Mailprogramm einrichten', 'https://posteo.de/hilfe/wie-richte-ich-posteo-in-einem-mailprogramm-ein-pop3-imap-und-smtp']] },
+  proton: { name: 'Proton Mail', host: 'smtp.protonmail.ch', port: 587, security: 'starttls', lock: true, user: 'deine Adresse mit eigener Domain (z. B. orga@eure-con.de)', pass: 'das SMTP-Token von Proton',
+    steps: ['Du brauchst einen bezahlten Proton-Tarif und eine Adresse mit eigener Domain, z. B. orga@eure-con.de. Mit einer Adresse von Proton selbst (z. B. @proton.me) geht es nicht.',
+      'Im Browser bei Proton Mail einloggen › Einstellungen › „Alle Einstellungen“ › „IMAP/SMTP“ › „SMTP-Token“ › „Token generieren“. Als Namen z. B. „Con-Verwaltung“ eintragen und die Adresse wählen, von der die Mails kommen sollen.',
+      'Das Token gleich kopieren, Proton zeigt es nur einmal. Es gehört unten ins Feld „Passwort“. Dein normales Proton-Passwort funktioniert hier nicht.',
+      'Proton ist nicht für Massenmails gedacht und begrenzt sie je nach Konto. Für viele Einladungen und Rundmails ist ein Versanddienst wie Brevo die bessere Wahl.'],
+    links: [['Proton-Hilfe: SMTP-Token anlegen', 'https://proton.me/de/support/smtp-submission'], ['Proton-Hilfe: Versandgrenzen', 'https://proton.me/de/support/email-sending-limits']] },
   other: { name: 'Anderer Anbieter', host: '', port: 465, security: 'tls', lock: false, user: 'Benutzername (meist die E-Mail-Adresse)', pass: 'Passwort des Postfachs',
     steps: ['Die Daten stehen in der Hilfe deines Anbieters unter „SMTP“, „Postausgangsserver“ oder „E-Mail-Programm einrichten“ – z. B. IONOS: smtp.ionos.de, STRATO: smtp.strato.de, mailbox.org: smtp.mailbox.org. Port 465 heißt „SSL/TLS“, Port 587 heißt „STARTTLS“.'],
     links: [] },
@@ -861,6 +871,8 @@ const SERVICE_GUIDES = {
   ], help: ['Mailgun-Dokumentation', 'https://documentation.mailgun.com/'] },
 };
 const KIND_NAME = { appsscript: 'Google-Konto (Apps Script)', smtp: 'Eigenes Postfach (SMTP)', brevo: 'Brevo', mailjet: 'Mailjet', mailgun: 'Mailgun' };
+/** Worüber die Mails laufen, für Menschen: beim eigenen Postfach der Anbieter („GMX“, eigener Name, sonst der Server). */
+const mailName = c => c.kind !== 'smtp' ? KIND_NAME[c.kind] || 'E-Mail' : (c.preset !== 'other' && SMTP_PRESETS[c.preset] ? SMTP_PRESETS[c.preset].name : c.label || c.host) || KIND_NAME.smtp; // i18n-ok: Kennungen
 
 async function renderMailSetup(main) {
   if (!adminToken) { location.hash = '#/'; return; }
@@ -871,12 +883,12 @@ async function renderMailSetup(main) {
   const a = (text, href) => el('a', { href, target: '_blank', rel: 'noopener', text });
   const p = (...kids) => el('p', { class: 'help', style: 'margin:0' }, ...kids.map(k => Array.isArray(k) ? a(k[0], k[1]) : k));
   const lbl = (text, input, hint) => el('label', { style: 'display:grid;gap:4px' }, el('b', { style: 'font-size:14px', text }), input, hint ? el('span', { class: 'help', style: 'margin:0', text: hint }) : null);
-  const step = (n, title, ...kids) => el('div', { class: 'card', style: 'display:grid;gap:8px' }, el('h3', { style: 'margin:0;font-size:16px', text: n + ' · ' + title }), ...kids);
+  const step = (n, title, ...kids) => el('div', { class: 'card', style: 'display:grid;gap:8px' }, el('h3', { id: 'mail-step' + n, tabindex: '-1', style: 'margin:0;font-size:16px;outline:0', text: n + ' · ' + title }), ...kids);
   let cur = {};
   try { cur = await api('admin/mail'); } catch { /* unten Hinweis */ }
   const defaults = cur.perDayDefaults || { appsscript: 90, smtp: 100, brevo: 300, mailjet: 200, mailgun: 100 };
   // Formularstand: aus der gespeicherten Einstellung, sonst leer
-  const f = { kind: cur.configured ? cur.kind : '', preset: cur.preset || 'gmx', host: cur.host || '', port: cur.port || 587, security: cur.security || 'starttls', user: cur.user || '',
+  const f = { kind: cur.configured ? cur.kind : '', preset: cur.preset || 'gmx', host: cur.host || '', port: cur.port || 587, security: cur.security || 'starttls', user: cur.user || '', label: cur.label || '',
     from: cur.from || '', fromName: cur.fromName || '', apiKey: cur.apiKey || '', domain: cur.domain || '', region: cur.region || 'eu', url: cur.url || '', perDay: cur.perDay || null, secret: '' };
   // Ein kopierter, noch nicht gespeicherter Schlüssel bleibt erhalten (auch nach Neuladen) – sonst hätte das Skript einen anderen als die App
   const PENDING = 'cv.relaySecret', pending = sessionStorage.getItem(PENDING);
@@ -907,24 +919,28 @@ async function renderMailSetup(main) {
     const per = String(f.perDay ?? '').trim() === '' ? defaultPerDay() : Number(f.perDay); // 0 nicht still ersetzen: das meldet der Server
     if (f.kind === 'appsscript') return { kind: 'appsscript', url: f.url.trim(), secret: appsSecretNew ? appsSecret : '', perDay: per };
     const base = { kind: f.kind, from: f.from.trim(), fromName: f.fromName.trim(), secret: f.secret, perDay: per };
-    if (f.kind === 'smtp') return { ...base, preset: f.preset, host: f.host.trim(), port: Number(f.port), security: f.security, user: f.user.trim() };
+    if (f.kind === 'smtp') return { ...base, preset: f.preset, host: f.host.trim(), port: Number(f.port), security: f.security, user: f.user.trim(), label: f.preset === 'other' ? f.label.trim() : '' };
     if (f.kind === 'mailjet') return { ...base, apiKey: f.apiKey.trim() };
     if (f.kind === 'mailgun') return { ...base, domain: f.domain.trim(), region: f.region };
     return base;
   };
+  const tested = body => JSON.stringify({ ...body, label: '' }); // der Name des Anbieters ändert am Versand nichts
   const wrap = el('div', { style: 'display:grid;gap:14px' });
   main.replaceChildren(...[wizBackLink(el)].filter(Boolean), wrap);
   function draw() {
     const err = el('div', { class: 'err', role: 'alert' });
     const status = cur.configured
-      ? el('div', { class: 'note' }, el('b', { text: '✓ Zurzeit eingerichtet: ' + (KIND_NAME[cur.kind] || cur.kind) }),
+      ? el('div', { class: 'note' }, el('b', { text: '✓ Zurzeit eingerichtet: ' + mailName(cur) }),
         el('span', { text: (cur.from ? ' · Absender ' + cur.from : '') + ' · höchstens ' + cur.perDay + ' am Tag. Bis du unten speicherst, bleibt alles, wie es ist.' }))
       : el('p', { class: 'help', style: 'margin:0', text: 'Noch nicht eingerichtet. Ohne E-Mail-Versand gehen keine Anmeldebestätigungen, Zusagen, Rundmails, Einladungen oder „PIN vergessen“-Links raus.' });
     // 1) Weg wählen
-    const ways = el('div', { style: 'display:grid;gap:8px' }, MAIL_WAYS.map(w => el('label', { class: 'card', style: 'display:flex;gap:12px;align-items:flex-start;cursor:pointer;padding:12px;' + (f.kind === w.kind ? 'outline:2px solid var(--brand)' : '') },
+    const ways = el('div', { style: 'display:grid;gap:8px' }, MAIL_WAYS.map(w => el('div', { class: 'card', style: 'display:grid;gap:10px;padding:12px;' + (f.kind === w.kind ? 'outline:2px solid var(--brand)' : '') }, el('label', { style: 'display:flex;gap:12px;align-items:flex-start;cursor:pointer' },
       el('input', { type: 'radio', name: 'mailway', checked: f.kind === w.kind, style: 'margin-top:4px;width:20px;height:20px;flex:none', onchange: () => {
-        f.kind = w.kind; f.secret = ''; if (!perDayTouched || cur.kind !== w.kind) { f.perDay = defaultPerDay(); perDayTouched = false; } draw(); } }),
-      el('span', { style: 'display:grid;gap:2px' }, el('b', { text: w.title }), el('span', { class: 'help', style: 'margin:0', text: w.sub })))));
+        pickWay(w.kind); draw(); } }),
+      el('span', { style: 'display:grid;gap:2px' }, el('b', { text: w.title }), el('span', { class: 'help', style: 'margin:0', text: w.sub }))),
+      // Postfach: Anbieter gleich hier zeigen – in der Liste von Schritt 2 allein übersieht man sie
+      w.kind === 'smtp' ? el('div', { class: 'mail-pv', role: 'group', 'aria-labelledby': 'mail-pv-t' }, el('b', { id: 'mail-pv-t', text: 'Welcher Anbieter?' }), Object.entries(SMTP_PRESETS).map(([k, q]) => el('button', { class: 'btn btn-sm ' + (f.kind === 'smtp' && f.preset === k ? 'btn-primary' : 'btn-ghost'), type: 'button', 'aria-pressed': String(f.kind === 'smtp' && f.preset === k), text: q.name,
+        onclick: () => { if (f.kind !== 'smtp') pickWay('smtp'); pickPreset(k); draw(); const h = document.getElementById('mail-step2'); if (h) { h.focus({ preventScroll: true }); h.scrollIntoView({ block: 'center', behavior: window.CV.scrollBehavior() }); } } }))) : null)));
     const nodes = [
       el('div', null, el('a', { href: '#/', class: 'btn btn-ghost btn-sm', text: '‹ Zur Übersicht' })),
       el('h2', { style: 'margin:0', text: 'E-Mail-Versand' }), status, relayBox,
@@ -934,6 +950,13 @@ async function renderMailSetup(main) {
     if (f.kind) nodes.push(...guide(err), limitStep(), testStep(err));
     wrap.replaceChildren(...nodes);
   }
+  const pickWay = kind => { f.kind = kind; f.secret = ''; if (!perDayTouched || cur.kind !== kind) { f.perDay = defaultPerDay(); perDayTouched = false; } };
+  const pickPreset = key => {
+    f.preset = key; const q = SMTP_PRESETS[key];
+    if (q.host || key === 'other') { f.host = q.host; f.port = q.port; f.security = q.security; }
+    if (q.lock) f.from = f.user.trim();
+    if (!perDayTouched) f.perDay = defaultPerDay();
+  };
   /** Anleitung und Eingaben je nach Weg. */
   function guide(err) {
     const bind = (key, input) => { input.addEventListener('input', () => { f[key] = input.value; if (key === 'user' && SMTP_PRESETS[f.preset]?.lock) { f.from = input.value.trim(); const fr = document.getElementById('mail-from'); if (fr) fr.value = f.from; } }); return input; };
@@ -950,12 +973,7 @@ async function renderMailSetup(main) {
     if (f.kind === 'appsscript') return appsScriptSteps(err);
     if (f.kind === 'smtp') {
       const pr = SMTP_PRESETS[f.preset] || SMTP_PRESETS.other;
-      const sel = el('select', { style: field, onchange: e => {
-        f.preset = e.target.value; const q = SMTP_PRESETS[f.preset];
-        if (q.host || f.preset === 'other') { f.host = q.host; f.port = q.port; f.security = q.security; }
-        if (q.lock) f.from = f.user.trim();
-        if (!perDayTouched) f.perDay = defaultPerDay();
-        draw(); } }, Object.entries(SMTP_PRESETS).map(([k, q]) => el('option', { value: k, selected: f.preset === k ? true : null, text: q.name })));
+      const sel = el('select', { style: field, onchange: e => { pickPreset(e.target.value); draw(); } }, Object.entries(SMTP_PRESETS).map(([k, q]) => el('option', { value: k, selected: f.preset === k ? true : null, text: q.name })));
       if (!f.host && pr.host) { f.host = pr.host; f.port = pr.port; f.security = pr.security; }
       const port = el('select', { style: field, onchange: e => { f.port = Number(e.target.value); f.security = f.port === 465 ? 'tls' : 'starttls'; } },
         [[465, '465 – SSL/TLS'], [587, '587 – STARTTLS']].map(([v, t]) => el('option', { value: v, selected: Number(f.port) === v ? true : null, text: t })));
@@ -963,6 +981,7 @@ async function renderMailSetup(main) {
         step(2, 'Postfach vorbereiten', lbl('Anbieter', sel), ...pr.steps.map(t => p(t)), pr.links.length ? p(...pr.links.flatMap((l, i) => [i ? ' · ' : '', l])) : null,
           pr.steps.length ? null : p('Hier ist nichts vorzubereiten – weiter mit Schritt 3.')),
         step(3, 'Zugangsdaten eintragen',
+          f.preset === 'other' ? lbl('Name des Anbieters', (() => { const i = bind('label', inp('z. B. IONOS', 'text', f.label)); i.maxLength = 40; return i; })(), 'Freiwillig, nur zur Übersicht: So siehst du später, über wen die Mails laufen.') : null,
           lbl('Postausgangsserver (SMTP)', bind('host', inp('z. B. smtp.example.de', 'text', f.host)), f.preset === 'other' ? null : 'Für ' + pr.name + ' schon eingetragen.'),
           lbl('Port und Verschlüsselung', port, 'Port 25 geht nicht (sperrt Cloudflare).'),
           lbl('Benutzername', bind('user', inp(pr.user, 'email', f.user))),
@@ -1011,7 +1030,7 @@ async function renderMailSetup(main) {
   function limitStep() {
     const n = f.kind === 'appsscript' ? 5 : 4, per = inp('', 'number', f.perDay || defaultPerDay());
     per.min = 1; per.max = 5000; per.addEventListener('input', () => { f.perDay = per.value; perDayTouched = true; });
-    const preset = f.kind === 'smtp' ? (SMTP_PRESETS[f.preset]?.name || 'dein Postfach') : KIND_NAME[f.kind];
+    const preset = f.kind === 'smtp' ? (f.preset !== 'other' && SMTP_PRESETS[f.preset]?.name || f.label.trim() || 'dein Postfach') : KIND_NAME[f.kind];
     return step(n, 'Wie viele Mails am Tag?', lbl('Höchstens so viele Mails am Tag', per,
       'Vorschlag für ' + preset + ': ' + defaultPerDay() + (f.kind === 'smtp' ? ' (die Grenzen der Postfach-Anbieter sind meist nicht veröffentlicht – lieber vorsichtig)' : f.kind === 'appsscript' ? ' (Google erlaubt mit einem normalen Konto etwa 100 Mails am Tag)' : ' (Gratis-Tarif laut Anbieter, Stand Dezember 2026 – bitte beim Anbieter prüfen)') + '. Darüber warten Rundmails und Einladungen bis zum nächsten Tag; ein Teil bleibt immer für Bestätigungen und Zusagen frei.'),
       b('Vorschlag übernehmen', 'btn-ghost', () => { f.perDay = defaultPerDay(); perDayTouched = false; per.value = f.perDay; }));
@@ -1023,15 +1042,15 @@ async function renderMailSetup(main) {
       err,
       el('div', { class: 'row', style: 'justify-content:flex-start' }, to, b('Testmail senden', 'btn-soft', async e => {
         err.textContent = ''; e.target.disabled = true;
-        try { const body = payload(); await api('admin/mail/test', { to: to.value.trim(), candidate: body }); lastTested = JSON.stringify(body); toast('Testmail verschickt – bitte Posteingang (und Spam-Ordner) prüfen. Kommt sie an: Speichern.', 7000); }
+        try { const body = payload(); await api('admin/mail/test', { to: to.value.trim(), candidate: body }); lastTested = tested(body); toast('Testmail verschickt – bitte Posteingang (und Spam-Ordner) prüfen. Kommt sie an: Speichern.', 7000); }
         catch (x) { err.textContent = x.message; } finally { e.target.disabled = false; }
       })),
       el('div', { class: 'row', style: 'justify-content:flex-start' },
         b('Speichern', 'btn-primary', async () => {
           err.textContent = '';
           const body = payload();
-          if (JSON.stringify(body) !== lastTested && !confirm('Mit diesen Angaben wurde noch keine Testmail verschickt. Trotzdem speichern?\n\nKlappt der Versand nicht, gehen Anmeldebestätigungen und Zusagen nicht raus.')) return;
-          try { const r = await api('admin/mail', body); toast(r.perDay === 1 ? 'Gespeichert – Versand über ' + KIND_NAME[r.kind] + ', höchstens eine Mail am Tag.' : 'Gespeichert – Versand über ' + KIND_NAME[r.kind] + ', höchstens ' + r.perDay + ' Mails am Tag.', 6000); cur = await api('admin/mail'); perDayTouched = true; appsSecretNew = false; sessionStorage.removeItem(PENDING); f.secret = ''; relay = null; drawRelay(); draw(); }
+          if (tested(body) !== lastTested && !confirm('Mit diesen Angaben wurde noch keine Testmail verschickt. Trotzdem speichern?\n\nKlappt der Versand nicht, gehen Anmeldebestätigungen und Zusagen nicht raus.')) return;
+          try { const r = await api('admin/mail', body); toast(r.perDay === 1 ? 'Gespeichert – Versand über ' + mailName(body) + ', höchstens eine Mail am Tag.' : 'Gespeichert – Versand über ' + mailName(body) + ', höchstens ' + r.perDay + ' Mails am Tag.', 6000); cur = await api('admin/mail'); perDayTouched = true; appsSecretNew = false; sessionStorage.removeItem(PENDING); f.secret = ''; relay = null; drawRelay(); draw(); }
           catch (x) { err.textContent = x.message; }
         }),
         cur.configured ? b('E-Mail-Versand ausschalten', 'btn-ghost', async () => {
@@ -1053,7 +1072,7 @@ const KIT = () => ({ el, api, toast, conFields, landCard, langCard, themeCard, t
 let wizard = null;
 const WIZARD = () => wizard || (wizard = setupWizard(KIT()));
 
-/* ---------- Seite einer Con (Pinnwand folgt in Phase 2) ---------- */
+/* ---------- Seite einer Con ---------- */
 function renderCon(main, slug) {
   const c = cons.find(x => x.slug === slug);
   if (!c) { main.replaceChildren(el('div', { class: 'card empty' }, el('div', { class: 'big', text: '🔍' }), el('p', { text: 'Diese Con gibt es nicht (oder sie ist noch ein Entwurf).' }), el('a', { class: 'btn btn-soft', href: '#/', text: 'Zur Übersicht' }))); return; }
@@ -1199,7 +1218,7 @@ async function renderFeedback(main) {
   const field = (label, input, help) => el('div', { class: 'f' }, el('label', { text: label }), input, help ? el('p', { class: 'help', text: help }) : null);
   const style = 'width:100%;border-radius:12px;border:1px solid var(--border-strong);background:var(--field);color:var(--text);padding:10px 12px;font-size:16px;font-family:inherit';
   const text = el('textarea', { rows: 8, maxlength: 5000, style: style + ';min-height:180px;line-height:1.45', 'aria-label': 'Beschreibung' });
-  const sender = el('input', { type: 'text', maxlength: 120, value: store.get(KEY_SENDER) || (status && status.instanceName) || '', placeholder: 'z. B. Anna Schmidt, Spieleverein Musterstadt – VPS Con 2027', style: style + ';min-height:44px', 'aria-label': 'Absender und Con', autocomplete: 'off' });
+  const sender = el('input', { type: 'text', maxlength: 120, value: store.get(KEY_SENDER) || (status && status.instanceName) || '', placeholder: 'z. B. Anna Schmidt, Spieleverein Musterstadt – Spiele-Con 2027', style: style + ';min-height:44px', 'aria-label': 'Absender und Con', autocomplete: 'off' });
   const email = el('input', { type: 'email', maxlength: 200, value: store.get(KEY_FBMAIL) || '', placeholder: 'z. B. anna@example.org', style: style + ';min-height:44px', 'aria-label': 'E-Mail für Antworten (freiwillig)', autocomplete: 'email' });
   const device = el('input', { type: 'text', maxlength: 300, value: deviceGuess(), style: style + ';min-height:44px', 'aria-label': 'Gerät und Browser' });
   const hint = el('p', { class: 'help', style: 'margin:0' });
@@ -1285,7 +1304,7 @@ async function load() {
     $('main').replaceChildren(el('div', { class: 'err', text: e.offline || e.status === 503 ? e.message : 'Keine Verbindung: ' + e.message }));
     return;
   }
-  route();
+  if (/^#\/einstellungen/.test(location.hash)) rerenderSettings(); else route(); // stand die Seite schon da, bleibt der Fokus
 }
 // Meldung der vorigen Seite nicht über der neuen stehen lassen; eine gerade erst gezeigte („Gespeichert“ mit Weiterleitung) bleibt
 window.addEventListener('hashchange', () => { if (Date.now() - toastAt > 700) document.querySelectorAll('.toast').forEach(t => t.remove()); route(); });

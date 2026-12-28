@@ -38,6 +38,10 @@ it('9f: Felder beim Tisch eröffnen wählbar, eigenes Feld mit Beschriftung', as
   expect(tb.extra3).toBe('Deutsch');
   expect(tb.activity.some((a: any) => a.action === 'bearbeitet')).toBe(true);
   // Wieder einschalten: Raum wird gebraucht (Raumliste vorhanden?) – ohne Raumliste freier Text
+  // Der Name kommt von der Orga: „Bitte Bitte mitbringen eingeben“ darf nicht herauskommen
+  await call(C + 'orga/settings', { ...base, tableFields: { room: false, extra: { on: true, label: 'Bitte mitbringen', required: true } } }, T);
+  expect((await call(C + 'tables', { ...t, game: 'Azul', extra: '' }, { person: anna })).data.error).toBe('Bitte „Bitte mitbringen“ angeben.');
+  expect((await call(C + 'tables', { ...t, game: 'Azul', extra: 'x'.repeat(41) }, { person: anna })).data.error).toBe('Bitte „Bitte mitbringen“ kürzen (höchstens 40 Zeichen).');
   await call(C + 'orga/settings', { ...base, tableFields: { room: true, duration: true, description: true, extra: { on: false, label: 'Tisch-Nr.' } } }, T);
   const r2 = await call(C + 'tables', { ...t, game: 'Brass', room: 'Saal', durationMin: 180, description: 'mit Erweiterung', extra: 'ignoriert' }, { person: anna });
   expect(r2.status).toBe(201);
@@ -147,6 +151,6 @@ it('Tischaufsteller: mehrere QR-Codes auf einmal (nur Orga, höchstens 200)', as
   expect(r.data.svgs).toHaveLength(2);
   expect(r.data.svgs[0]).toMatch(/^<svg/);
   expect((await call(C + 'orga/qr', { texts: ['javascript:alert(1)'] }, T)).status).toBe(400);
-  expect((await call(C + 'orga/qr', { text: 'http://192.168.6.1:8790/c/tische' }, T)).data.svg).toContain('<svg'); // eigener Server ohne https: Aushang muss trotzdem aufgehen
+  expect((await call(C + 'orga/qr', { text: 'http://192.168.0.10:8790/c/tische' }, T)).data.svg).toContain('<svg'); // eigener Server ohne https: Aushang muss trotzdem aufgehen
   expect((await call(C + 'orga/qr', { texts: Array(201).fill('https://example.com/x') }, T)).status).toBe(400);
 });

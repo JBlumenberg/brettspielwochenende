@@ -39,7 +39,7 @@ it('Alte Einstellung (Apps Script ohne „kind“) gilt weiter – mit 90 Mails 
 it('Google-Skript mit neu kopiertem Code: Der vorgemerkte Schlüssel gilt, sobald das Skript ihn verlangt; der alte wird nie angezeigt', async () => {
   let imSkript = 'alt-geheim-alt-geheim'; const raus: any[] = [];
   const skript = (_: string, i: RequestInit) => { const d = JSON.parse(String(i.body)); if (d.secret !== imSkript) return new Response('{"ok":false,"error":"secret"}'); if (d.caps) return new Response('{"ok":true,"att":true}'); raus.push(d); return new Response('{"ok":true}'); };
-  const cfg = async () => JSON.parse((await DB.prepare("SELECT value FROM settings WHERE key = 'mail'").first<{ value: string }>())!.value), senden = () => sendMail(env as any, 'wer@example.org', 'Hallo', 'Text');
+  const cfg = async () => JSON.parse((await DB.prepare("SELECT value FROM settings WHERE key = 'mail'").first<{ value: string }>())!.value), senden = () => sendMail(env as any, { kind: 'sonstige' }, 'wer@example.org', 'Hallo', 'Text');
   for (const p of ['admin/mail/schluessel', 'admin/mail/pruefen']) expect((await call(p, { secret: 'x'.repeat(32) })).status).toBe(401);
   expect((await call('admin/mail/schluessel', { secret: 'kurz' }, T)).status).toBe(400);
   await withFetch(skript, async () => {
@@ -171,6 +171,19 @@ it('SMTP: STARTTLS, Anmeldung, Nachricht mit Umlauten; Fehler mit Hinweis', asyn
   await expect(smtpSend(() => dead, smtp, 50)).rejects.toThrow(/Server, Port und Verschlüsselung/);
 });
 
+it('Proton Mail: Anmeldung mit SMTP-Token über STARTTLS; nur Adressen mit eigener Domain, Token nie zurück', async () => {
+  const s = fakeServer();
+  await smtpSend(s.open, { ...smtp, host: 'smtp.protonmail.ch', user: 'orga@eure-con.de', from: 'orga@eure-con.de', pass: 'TOKEN123' });
+  expect(s.written).toContain('AUTH PLAIN ' + btoa('\0orga@eure-con.de\0TOKEN123')); expect(s.written).toContain('MAIL FROM:<orga@eure-con.de>');
+  const base = { kind: 'smtp', preset: 'proton', host: 'smtp.protonmail.ch', port: 587, security: 'starttls', perDay: 100, secret: 'TOKEN123' };
+  for (const a of ['anna@proton.me', 'anna@protonmail.com', 'Anna@PM.me', 'anna@protonmail.ch']) {
+    const r = await call('admin/mail', { ...base, user: a, from: a }, T); expect(r.status).toBe(400); expect(r.data.error).toMatch(/eigener Domain/);
+  }
+  expect((await call('admin/mail', { ...base, user: 'anna@notproton.me', from: 'anna@notproton.me' }, T)).status).toBe(200); // nur ganze Domains, keine ähnlichen
+  const ok = await call('admin/mail', { ...base, user: 'orga@eure-con.de', from: 'orga@eure-con.de' }, T);
+  expect(ok.data.ok).toBe(true); const back = await call('admin/mail', undefined, T); expect(back.data).toMatchObject({ preset: 'proton', host: 'smtp.protonmail.ch', port: 587, security: 'starttls', hasSecret: true }); expect(JSON.stringify(back.data)).not.toContain('TOKEN123');
+});
+
 it('Nachrichtenkopf: Umlaute als encoded-word, keine eingeschleusten Zeilen', () => {
   expect(encodeWord('Hallo')).toBe('Hallo');
   expect(encodeWord('Grüße')).toBe('=?UTF-8?B?' + btoa(String.fromCharCode(...new TextEncoder().encode('Grüße'))) + '?=');
@@ -197,4 +210,12 @@ it('Gespeichertes Passwort geht nie an einen anderen Server; Speichern schaltet 
   expect(await mailLeft(env as any)).toBe(0);
   await call('admin/mail', { ...base, secret: '', perDay: 150 }, T);
   expect(await mailLeft(env as any)).toBe(150);
+});
+it('Eigenes Postfach: Name des Anbieters nur bei „Anderer Anbieter“, gekürzt und ohne Zeilenumbrüche; das Passwort bleibt dabei gespeichert', async () => {
+  const base = { kind: 'smtp', preset: 'other', host: 'smtp.example.org', port: 465, security: 'tls', user: 'orga@example.org', from: 'orga@example.org', perDay: 100 };
+  expect((await call('admin/mail', { ...base, label: ' Mein\nHoster ', secret: 'GEHEIM-1' }, T)).status).toBe(200); const get = async () => (await call('admin/mail', undefined, T)).data;
+  expect(await get()).toMatchObject({ preset: 'other', label: 'Mein Hoster', hasSecret: true });
+  expect((await call('admin/mail', { ...base, label: 'x'.repeat(90) }, T)).status).toBe(200); expect((await get()).label).toBe('x'.repeat(40)); // ohne neues Passwort
+  await call('admin/mail', { ...base }, T); expect((await get()).label).toBe('');
+  await call('admin/mail', { ...base, preset: 'gmx', label: 'Falsch' }, T); expect((await get()).label).toBe('');
 });
