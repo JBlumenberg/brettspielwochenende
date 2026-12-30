@@ -2,6 +2,320 @@
 
 Installing new versions: see [docs/Update.md](docs/Update.md) (German). · [Deutsche Fassung](CHANGELOG.md)
 
+## 0.98.13 – 30 December 2026
+
+### New
+
+- A refund entered twice or by mistake can be reversed on the registration. The payment history records it.
+- The “Paid” switch shows the amount it records.
+- If the con is still a draft, the app reminds you that invoices and payments count anyway.
+- Before archiving, the app tells you that attendees can no longer download their invoice afterwards.
+
+### Fixed
+
+- “Paid” no longer records an amount that has changed since the list was opened.
+- A single invoice is only created the way you saw it in the preview or the confirmation.
+- Pages opened before the update must reload before they save payments, prices or invoices.
+- If tax status and invoice settings do not match, the app asks before the transaction list and DATEV file.
+- The finance documentation explains correctly how to fix a duplicate refund.
+- The note on archived cons says what you can still edit there.
+
+<br>
+
+## 0.98.12 – 30 December 2026
+
+### New
+
+- If the price changes while someone has the registration form open, the app shows the new amount first. It only saves what the person has seen.
+- If an invoice no longer matches after a payment is corrected, the app says so when you save.
+
+### Fixed
+
+- Double-clicking “Record refund” no longer records it twice.
+- A window showing old data no longer overwrites a newer payment. The list reloads instead.
+- If an advance invoice lists different payments from those on record, no final invoice is created until it is cancelled.
+- The app also spots duplicate receipts containing other invisible characters, for example from copied text.
+- If the organisers have set an amount, the form now shows it when you change the registration.
+- The form for changing a registration no longer runs past the right edge on narrow phones.
+
+<br>
+
+## 0.98.11 – 30 December 2026
+
+### New
+
+- If you extend a registration and prices have changed since then, the app tells you before you save.
+
+### Fixed
+
+- If someone pays too much and gets the rest back, that part no longer counts as “deleted” and can no longer be deleted.
+- “Tax data” counts a registration with such a refund only once.
+- In curly brackets, the invoice number prefix now only accepts {JJJJ}.
+- The app rejects names and receipt details made up only of invisible characters. It also spots duplicate receipts that contain them.
+- An incomplete request to the invoice settings no longer sets the tax to “none”.
+
+<br>
+
+## 0.98.10 – 29 December 2026
+
+### New
+
+- When you save a payment, the message states the amount and day that were saved.
+- If you enter less than before, the app tells you first that it reduces the payments entered last.
+
+### Fixed
+
+- After a correction or return, invoices state the right payment day.
+- With several instalments, the invoice lists each payment with amount and day.
+- If you confirm a registration again after a partial refund, the tax of both years stays the same.
+- When you enter payments, the day shown always counts, in the time zone of the con.
+- “Profit & loss” no longer reports payments with an advance invoice as “without an invoice”.
+
+### Other
+
+- The description of the finance features is more precise, for example on export, record keeping and e-invoices.
+
+<br>
+
+## 0.98.9 – 29 December 2026
+
+### New
+
+- Invoices in Germany: If a legal form such as “GmbH” or “e. V.” is in the name instead of under “Company”, the e-invoice notice still appears.
+
+### Fixed
+
+- A refund or withdrawn instalment no longer shifts the payment day of the remaining payment.
+- Later payments and the final invoice no longer change the tax of an advance invoice.
+- Required details on invoices must be visible. Invisible characters or emojis alone are not enough.
+- For DATEV, the bank account can no longer also be entered as an income or expense account.
+- The tax is right to the cent even with rare rates with decimals.
+- If you empty the payment day, a message appears at the field. Until now, today's date was used.
+
+### Other
+
+- Bank matching with a statement file has been removed. You enter payments in the registration.
+
+<br>
+
+## 0.98.8 – 29 December 2026
+
+### New
+
+- You can view the confirmed notice on the finance features again at any time, under “Invoices”, “Profit & loss” and “Tax data”.
+- The invoices page points out when the issuer has no account number.
+- If a payment date is in an earlier year and before the registration, the app asks. For expenses it asks after one year.
+- Self-hosted: the invoices page warns when the check address on invoices only works in your own network.
+
+### Fixed
+
+- “Transfer to this account” only appears on invoices when an account number is stored.
+- A long sender line no longer loses its end on the invoice.
+- A recipient name made only of emojis no longer produces an invoice without a name.
+- The lists for the tax office show payment days in the con's time zone.
+- On phones, the expense list no longer breaks names in the middle of a word.
+
+### Other
+
+- The DATEV file states its creation time in German time.
+
+<br>
+
+## 0.98.7 – 29 December 2026
+
+### New
+
+- One shared notice for invoices, “Profit & loss” and “Tax data”, to be confirmed once. It appears as soon as you switch on invoices.
+- Limits and known errors of the finance features can be read right in the app.
+- Anyone registered keeps their price when prices change, until their booking changes. The form and the invoice show it that way too.
+- “Profit & loss” warns you if the tax status under “Country & law” does not match the settings of a con.
+
+### Fixed
+
+- New prices, room types or rates no longer change the tax of payments already recorded.
+- An advance invoice with your own items and the report now show the same tax.
+- Bank statement: the app checks all status columns and a foreign currency next to the amount. Reversed and pending lines are no longer ticked.
+- Without a confirmed notice, the server creates no invoice either. Until now only the interface checked this.
+- If a guest only changes their name or diet after a price increase, their amount stays the same.
+
+### Other
+
+- Germany and Austria: if the reason for an invoice without VAT or at 0% is missing, no invoice is created.
+- Tax rates are limited to 30%.
+- [Finance features](docs/Finance-Features.md) lists the fixed errors and what you should check.
+
+<br>
+
+## 0.98.6 – 29 December 2026
+
+### New
+
+- Before the first invoice, an admin confirms that they check tax rates, invoices and reports themselves.
+- New page [Finance features](docs/Finance-Features.md): guide, limits and known errors of earlier versions.
+- If you change a con's tax, the app asks whether this also applies to payments already received without an invoice, and names the amount per year.
+- If a new invoice changes the tax of earlier payments, the app names year and amount beforehand.
+- The app asks before creating an invoice with an unusual tax rate, 0% without a reason or a possible e-invoice duty.
+- A retention period shorter than usual triggers a warning.
+- Bank statement: lines the app does not take into account can be viewed in full.
+
+### Fixed
+
+- Bank statement: outgoing and reversed transactions are no longer suggested as payments.
+- Cancelling an invoice no longer changes the tax of payments already recorded.
+- Amount fields reject typing errors such as “0.125” or “12 34,56” in the German interface.
+- The app reports characters the PDF cannot show before it creates the invoice.
+- The same receipt can no longer be entered twice with different capitalisation.
+- Payment lists for tax show each instalment with its own day. Until now they all showed the first one.
+- “Without an invoice” in the financial summary now counts cancelled invoices and no longer counts fully refunded registrations.
+- A refund can no longer be dated before the payment or be higher than it.
+- A registration confirmed again keeps the days of all its earlier instalments.
+- The e-invoice notice was missing for services from 2026 invoiced after 30 June 2027.
+
+### Other
+
+- If “Country & law” says you do not charge VAT, you can no longer create an invoice with tax.
+- The issuer form now says that a tax number or VAT ID is required.
+- “Profit & loss” shows the period and cons next to the result, “Tax data” shows received, refunded and balance separately.
+- “Data for the tax office” is now called “Tax data”. Its invoice list gives the app version.
+- Payment methods: for Germany and Austria there is a note that the app is not a till.
+
+<br>
+
+## 0.98.5 – 29 December 2026
+
+### New
+
+- Invoices that are created automatically can wait for your approval first. This is the recommended setting.
+- Without approval, invoices are only sent once you have viewed and confirmed the sample invoice.
+- Before creating several invoices you see recipient, amount, tax and a preview for each one. Unusual ones are at the top.
+- The overview tells you when invoices are waiting for your approval.
+
+### Fixed
+
+- English invoices showed German text for reductions.
+- USA: advance and final invoice now add up to exactly the tax of the registration. Before, it was sometimes off by one or two cents.
+- Registrations over €10,000 can be recorded as paid.
+
+### Other
+
+- The prepared e-invoice passes the official German validator. It is not built in yet.
+
+<br>
+
+## 0.98.4 – 29 December 2026
+
+### New
+
+- If a service appears on the invoice at 0%, you enter the reason under “Tax”.
+- If you change the amount of a registration, the overview marks invoices that no longer match.
+- Invoices of a deleted con can be viewed and cancelled under “Data for the tax office”.
+- From 2027 on, the app points out that invoices to businesses in Germany may have to be electronic invoices.
+
+### Fixed
+
+- With an amount set by hand, the invoice used the general tax rate instead of the one for overnight stays or day guests.
+- Amounts paid in excess now appear on the invoice as “Overpaid”.
+- The app warns if “Country & law” and the tax on the invoice contradict each other.
+- If an automatic invoice fails, this now appears under “Problems”.
+- Long footers no longer overlap on the invoice.
+- If the database was overloaded right after saving, registration reported an error although it had been saved.
+- Buttons on the meal card of the board were cut off with large text.
+
+### Security fixes
+
+- The server now stops very large requests at once. Before, it read them into memory completely.
+- With your own domain, the app redirects unencrypted visits to https and no longer accepts data over them.
+- Downloadable tables are better protected against injected formulas.
+
+<br>
+
+## 0.98.3 – 29 December 2026
+
+### New
+
+- Questions about meals are now under Board › Announcements. You choose what the answer means for the kitchen: “Who is eating?”, “Something else instead” or “In addition”.
+- “Ask about individual meals” under “Meals & prices”: The registration asks yes or no for single meals. This replaces the previous meal question.
+- The kitchen now counts in full days everywhere, matching “My plan”. You can set “Exactly by arrival and departure” under Food › Kitchen.
+- “Prices” now says whether and where to split them by service and tax rate, matching your legal form and tax.
+- The invoice settings are clearly divided into sections. When splitting prices, each service has its own line and colour.
+- When splitting prices, up to five other services per night or day are possible. The amount left over from the price is shown.
+- Admins can add, change and remove the billing address of a registration.
+- The kitchen sees below each number how it comes about. Pizza, barbecue and the like have a line of their own, also in print and in the kitchen link.
+- If you move the dates of the con, the app asks whether tables, programme and meals should move along, be deleted or stay.
+- Rooms and game tables can be deleted together with their games.
+- Large text fields have a handle to make them bigger, also on phones.
+- “Package holiday” and “Invitation text” can be collapsed. If something is still open, the collapsed card says so.
+
+### Fixed
+
+- People who chose pizza instead of dinner were still counted for dinner.
+- A “no” on the board did not take anyone off the kitchen's numbers.
+- “My plan” only shows meals for which the kitchen is counting on you.
+- A note about an undeliverable email sometimes appeared as an error on an unrelated field.
+
+<br>
+
+## 0.97.2 – 28 December 2026
+
+### New
+
+- Modules: “Core module” marks what all other modules in a section need, for example “Board”.
+- Templates: the comparison has a new design. Items that exist on one side only are listed together, and you can swap the selection.
+
+### Fixed
+
+- Modules: the message shown when switching off now says that modules switched off along with it must be switched on again one by one.
+- Management: if you type right after opening a page, the field no longer loses focus when more data arrives.
+- Statistics and overview: the number tiles fill the full width.
+
+<br>
+
+## 0.97.1 – 28 December 2026
+
+### Fixed
+
+- Invoices: the form with split prices was slow to respond in Safari.
+- Invoice list: names and labels no longer break in the middle of a word in narrow windows.
+
+### Other
+
+- Notes on law and tax now say clearly: all templates and suggestions in the app are legally unchecked, not just the marked ones.
+
+<br>
+
+## 0.97.0 – 28 December 2026
+
+### New
+
+- “Country & law” and the setup assistant ask for legal form and tax status and make suggestions.
+- Invoices: A sample invoice shows your settings as a PDF, even before there are any registrations.
+- Invoices: You can create several at once and have them emailed straight away if you like.
+- Invoices: When splitting prices, drinks can also be entered as a fixed amount.
+- “Profit & loss” can show a single con across all years, including open items.
+- Registration: A note from the kitchen can appear next to diet and allergies, for example what it can cook.
+- If you switch sections without saving, the management asks what to do.
+- Expenses: If a receipt has no number, a button enters a reference made of the date and a counter.
+- Moving receipts out: Photos and PDFs can be downloaded as a ZIP and then removed from the database. The expenses stay.
+- Templates have their own menu item under “Con”. You can compare two cons or templates there.
+- “Save as template” is now also in the “⋯” menu of every con on the start page.
+- Notes in the management link straight to the section they mention, for the privacy text right to the field.
+
+### Fixed
+
+- The “Paid” switch sometimes jumped back if an amount had just been typed in.
+- Registrations with an amount of 0 made before prices were entered now stand out and can be recalculated.
+
+### Other
+
+- “Invoices” has a new layout. If something is missing for an invoice, the reason is shown with a link.
+- Expenses: The “Receipt number” field explains where to find the number. A duplicate is reported right at the field.
+- “Modules” shows one short sentence per module, in two columns on a PC. Details are under “More”.
+- “Registration” is shorter: four boxes instead of six, with all deadlines together.
+- Boxes in the management have a pale stripe on the left in the colour of the colour scheme.
+- Demo: Every expense has a matching receipt. Card payment and a con with a fixed number of places are new as well.
+
+<br>
+
 ## 0.96.0 – 28 December 2026
 
 ### New

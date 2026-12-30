@@ -1,4 +1,4 @@
-// Daten fürs Finanzamt: Zahlen stimmen (Zahlungen, Rückzahlung, offene Beträge, Rechnungen mit Steuer, Storno), der Export klappt auch nach dem
+// Daten für die Steuer: Zahlen stimmen (Zahlungen, Rückzahlung, offene Beträge, Rechnungen mit Steuer, Storno), der Export klappt auch nach dem
 // Löschen der Con, nur Admins dürfen – und in der Demo ist alles ausdrücklich als MUSTER gekennzeichnet.
 import { env as rawEnv, exports } from 'cloudflare:workers';
 import type { Env } from '../src/env';
@@ -59,7 +59,7 @@ it('Finanzamt-Export: Zahlen, Rückzahlung, Rechnungen mit Steuer und Storno, nu
   expect(x.sum).toMatchObject({helpers:1,waived:2000,spent:700,cashBalance:4800,open:2000});
   expect(x.base).toBe('finanzamt-finanz');
   expect(x.sample).toBe(false);
-  expect(x.sum).toMatchObject({ payCount: 3, paid: 6000, refundCount: 1, refunded: 500, balance: 5500, openCount: 1, open: 2000, invCount: 2, creditCount: 1, invGross: 2000, noInvoiceCount: 1, noInvoice: 2000 });
+  expect(x.sum).toMatchObject({ payCount: 3, paid: 6000, refundCount: 1, refunded: 500, balance: 5500, openCount: 1, open: 2000, invCount: 2, creditCount: 1, invGross: 2000, noInvoiceCount: 2, noInvoice: 3500 }); // B: Rechnung storniert (20,00 €), C: 15,00 € einbehalten
   // Rechnung A: 20,00 € brutto bei 7 % → netto 18,69 €, Steuer 1,31 € (Rundung auf Cent); B und das Storno heben sich auf
   expect(x.sum.byTax).toEqual([expect.objectContaining({ rate: 7, gross: 2000 })]);
   expect(x.sum.byTax[0].net + x.sum.byTax[0].tax).toBe(2000);
@@ -67,7 +67,7 @@ it('Finanzamt-Export: Zahlen, Rückzahlung, Rechnungen mit Steuer und Storno, nu
   expect(x.paymentsCsv.charCodeAt(0)).toBe(0xfeff);
   const prow = x.paymentsCsv.split('\r\n').filter(Boolean);
   expect(prow).toHaveLength(4);
-  expect(prow[0]).toContain('Verwendungszweck (Anmeldenummer);Name;Bezahlt am;Betrag bezahlt (EUR)');
+  expect(prow[0]).toContain('Verwendungszweck (Anmeldenummer);Name;Bezahlt am;Betrag bezahlt (EUR)'); expect(prow[0]).toMatch(/;Teilzahlung$/);
   expect(prow.find((l: string) => l.includes('Clara'))).toMatch(/;20,00;.*;5,00;15,00;/);
   const irow = x.invoicesCsv.split('\r\n').filter(Boolean);
   expect(irow).toHaveLength(4); // Kopf, Rechnung A, Rechnung B, Storno B
@@ -93,6 +93,16 @@ it('Finanzamt-Export: Zahlen, Rückzahlung, Rechnungen mit Steuer und Storno, nu
   expect(y.con.exists).toBe(false);
   expect(y.invoices).toHaveLength(3);
   expect((await call('admin/finanzamt/rechnung', { id: y.invoices[1].id }, T)).status).toBe(200);
+  // Rechnung einer gelöschten Con: auflisten und stornieren geht weiter, je Rechnung genau einmal
+  const gone = async () => (await call('admin/finanzamt/rechnungen', { conId }, T)).data.invoices as { id: string; number: string; kind: string; total: number; cancelled: boolean }[];
+  const list = await gone(), open = list.find(i => i.kind === 'invoice' && !i.cancelled)!; expect(list).toHaveLength(3);
+  expect((await call('admin/finanzamt/stornieren', { id: open.id })).status).toBe(401);
+  const st = await call('admin/finanzamt/stornieren', { id: open.id }, T); expect(st.status, JSON.stringify(st.data)).toBe(201);
+  expect((await call('admin/finanzamt/stornieren', { id: open.id }, T)).status).toBe(409);
+  const after = await gone(); expect(after).toHaveLength(4); expect(after.reduce((a, i) => a + i.total, 0)).toBe(0);
+  expect(after.find(i => i.number === st.data.number)).toMatchObject({ kind: 'cancellation', total: -open.total });
+  expect((await call('admin/finanzamt/rechnung', { id: st.data.id }, T)).status).toBe(200);
+  expect((await call('admin/finanzamt/stornieren', { id: 'gibt-es-nicht' }, T)).status).toBe(404);
   expect((await call('admin/finanzamt', { conId: 'unbekannt' }, T)).status).toBe(404);
 
   // Aufbewahrungsfrist: ohne Eintrag wird nie gelöscht; mit Eintrag erst, wenn das Jahr + Frist vorbei ist (zum Jahresende)
@@ -117,7 +127,7 @@ it('Finanzamt-Export: Zahlen, Rückzahlung, Rechnungen mit Steuer und Storno, nu
   // 2015 + 10 Jahre: erst ab 2026 fällig (Ende 2025 ist die Frist vorbei) – heute (2026 oder später) also weg; das Vorjahr bleibt
   expect(await retentionSweep(env)).toEqual({ invoices: 1, payments: 1 });
   expect(await retentionSweep(env)).toEqual({ invoices: 0, payments: 0 });
-  expect((await DB().prepare('SELECT COUNT(*) AS n FROM invoices').first()).n).toBe(2);
+  expect((await DB().prepare('SELECT COUNT(*) AS n FROM invoices').first()).n).toBe(3); // samt der Stornorechnung von oben
   // am Jahresende noch nicht: Frist 1 Jahr, Rechnung aus dem Vorjahr bleibt im laufenden Jahr, geht im nächsten
   await call('admin/finanzamt/aufbewahrung', { years: 1 }, T);
   expect(await retentionSweep(env)).toEqual({ invoices: 0, payments: 0 });
@@ -167,17 +177,20 @@ it('Demo: Muster-Rechnungen und Finanzamt-Daten, überall als MUSTER gekennzeich
     expect(half[0].amount).toBeGreaterThan(0);
     expect(team).toHaveLength(2);
     expect(team.every((r:any)=>r.amount===0 && r.waived>0 && r.amount_override===null && r.paid_ms===null)).toBe(true);
-    expect(costs.expenses).toHaveLength(10);
-    expect(costs.sum).toMatchObject({ helpers:3, waived:team[0].waived+team[1].waived+half[0].waived, spent:133550, outstanding:6500,
-      byCategory:{venue:78000,food:24500,materials:3750,insurance:4500,helpers:16800,travel:6000}, cashBalance:x.sum.balance-133550 });
+    expect(costs.expenses).toHaveLength(12);
+    expect(costs.sum).toMatchObject({ helpers:3, waived:team[0].waived+team[1].waived+half[0].waived, spent:136788, outstanding:6500,
+      byCategory:{venue:78000,food:27738,materials:3750,insurance:4500,helpers:16800,travel:6000}, cashBalance:x.sum.balance-136788 });
     expect(x.sum).toEqual(costs.sum);
     expect(x.expensesCsv).toContain('MUSTER-A-09');
     expect(x.expensesCsv).toContain('Storniert');
-    expect(x.receipts).toHaveLength(1);
-    const receipt = (await call('admin/finanzamt/beleg',{conId:con.id,id:x.receipts[0].id},V)).data;
+    // jede Ausgabe hat ihren Beleg (Einzelheiten: demo-belege.test.ts)
+    expect(x.receipts).toHaveLength(12);
+    expect(costs.expenses.find((e:any)=>e.number==='000123')).toMatchObject({ payee:'Markt Beispiel', date:'2025-03-15', amount:1998, tax:0, receipt:'jpg', gone:0 });
+    const pdfReceipt = x.receipts.find((e:any)=>e.path.endsWith('.pdf'));
+    const receipt = (await call('admin/finanzamt/beleg',{conId:con.id,id:pdfReceipt.id},V)).data;
     const bytes = Uint8Array.from(atob(receipt.base64),c=>c.charCodeAt(0));
     expect(atob(receipt.base64).startsWith('%PDF-')).toBe(true);
-    expect(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')).toBe(x.receipts[0].hash);
+    expect(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')).toBe(pdfReceipt.hash);
     expect((await call('c/demo/orga/ausgaben',{amount:200,date:day(0),category:'travel',number:'A',payee:'Test',base64:receipt.base64},V)).status).toBe(403);
     expect(x.paymentsCsv).toContain('MUSTER – Demo-Con'); expect(x.invoicesCsv).toContain('MUSTER – Demodaten');
     expect(x.sum.creditCount).toBe(1); expect(x.sum.noInvoiceCount).toBeGreaterThan(0);
@@ -192,8 +205,8 @@ it('Demo: Muster-Rechnungen und Finanzamt-Daten, überall als MUSTER gekennzeich
     expect(await DB().prepare('SELECT count(*) FROM invoice_files').first('count(*)')).toBe(1);
     await DB().prepare('INSERT INTO finance_holds VALUES (?,?)').bind(con.id, Date.now()).run();
     await demoReset(env);
-    expect(await DB().prepare("SELECT COUNT(*) FROM expenses WHERE con_name = 'Demo-Con'").first('COUNT(*)')).toBe(10);
-    expect(await DB().prepare('SELECT COUNT(*) FROM expense_files').first('COUNT(*)')).toBe(1);
+    expect(await DB().prepare("SELECT COUNT(*) FROM expenses WHERE con_name = 'Demo-Con'").first('COUNT(*)')).toBe(12);
+    expect(await DB().prepare('SELECT COUNT(*) FROM expense_files').first('COUNT(*)')).toBe(12 + 6 + 4 + 4);
     expect((await call('admin/finanzamt/beleg',{conId:con.id,id:x.receipts[0].id},V)).status).toBe(404);
     for (const table of ['invoice_files','finance_holds'])
       expect(await DB().prepare('SELECT COUNT(*) AS n FROM ' + table).first('n')).toBe(0);

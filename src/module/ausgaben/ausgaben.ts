@@ -2,10 +2,11 @@ import type { Env } from '../../env';
 import { orgaOf, type ConRow } from '../../con';
 import { ApiError, json, readBody } from '../../http';
 import { currency } from '../../currency';
+import { clean } from '../../rules';
 import { zonedParts } from '../../tz';
 import { isDemo } from '../../demo/demo-basis';
 import { collect } from '../../finanzamt';
-import { categories, expenseFile } from './records';
+import { categories, expenseFile, removeReceipts } from './records';
 import { cfgOf } from '../rechnung/rechnung';
 
 // handleConApi prüft das Modul. Auch mit Orga-Link kein Zugriff auf Finanzdaten.
@@ -19,8 +20,8 @@ export async function expenseList(req: Request, env: Env, con: ConRow) {
 }
 
 function text(value: unknown, limit: number, optional = false) {
-  const t = typeof value === 'string' ? value.trim() : '';
-  if ((!optional && !t) || t.length > limit || /[\x00-\x1f]/.test(t)) throw new ApiError(400,'Bitte Belegdaten und Eingabelängen prüfen.');
+  const raw = typeof value === 'string' ? value.trim() : '', t = clean(raw);
+  if ((!optional && !t) || t.length > limit || /[\x00-\x1f]/.test(raw)) throw new ApiError(400,'Bitte Belegdaten und Eingabelängen prüfen.');
   return t;
 }
 function date(value: unknown, con: ConRow) {
@@ -45,6 +46,7 @@ async function attachment(value: unknown, env: Env) {
   return { ext, hash, content:value };
 }
 
+const TWICE = 'Diese Belegnummer gibt es bei diesem Empfänger schon. Ist es ein anderer Bon, häng das Datum an die Nummer an.';
 export async function expenseCreate(req: Request, env: Env, con: ConRow) {
   await admin(req,env,con);
   // Nur dieser Endpunkt akzeptiert das größere JSON mit Belegkopie.
@@ -61,6 +63,11 @@ export async function expenseCreate(req: Request, env: Env, con: ConRow) {
   if (travel && tax && tax >= amount - travel) throw new ApiError(400,'Aus dem Teil für Übernachtungsgäste gibt es keine Vorsteuer. Bitte nur die Umsatzsteuer aus dem übrigen Betrag eintragen.');
   const payee = text(b.payee,120), number = text(b.number,80), note = text(b.note,500,true);
   const paid = b.paidDate ? date(b.paidDate,con) : '', issued = date(b.date,con);
+  // Der Index der Datenbank kennt nur A–Z in groß und klein. „Müller“ und „MÜLLER“, „Straße“ und „STRASSE“ sind derselbe Empfänger.
+  // Zeichen, die niemand sieht (Verbinder, Füllzeichen, Darstellungswähler), kommen beim Kopieren mit und machen keinen anderen Beleg.
+  const same = (s: string) => s.normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu,'').toLowerCase().replace(/ß/g,'ss').replace(/\s+/g,' ').trim();
+  const active = await env.DB.prepare('SELECT payee,number FROM expenses WHERE con_id=? AND cancelled_ms IS NULL').bind(con.id).all<{payee:string;number:string}>();
+  if (active.results.some(x => same(x.payee) === same(payee) && same(x.number) === same(number))) throw new ApiError(409,TWICE,{ field: 'number' });
   const { ext, hash, content } = await attachment(b.base64,env);
   const id = crypto.randomUUID(), now = Date.now();
   // Der eindeutige Index schützt auch bei gleichzeitigem Speichern oder Wiederholen.
@@ -72,7 +79,11 @@ export async function expenseCreate(req: Request, env: Env, con: ConRow) {
   const stmts = [insert];
   if (ext) stmts.push(env.DB.prepare('INSERT INTO expense_files SELECT id,? FROM expenses WHERE id=?').bind(content,id));
   const [result] = await env.DB.batch(stmts);
-  if (!result.meta.changes) throw new ApiError(409,'Belegnummer bei diesem Empfänger schon vorhanden oder Einstellungen geändert. Bitte prüfen.');
+  if (!result.meta.changes) {
+    const twice = await env.DB.prepare('SELECT 1 FROM expenses WHERE con_id=? AND payee=? COLLATE NOCASE AND number=? COLLATE NOCASE AND cancelled_ms IS NULL').bind(con.id,payee,number).first();
+    if (twice) throw new ApiError(409,TWICE,{ field: 'number' });
+    throw new ApiError(409,'Die Einstellungen wurden inzwischen geändert. Bitte lade die Seite neu.');
+  }
   return json({id},201);
 }
 
@@ -87,6 +98,12 @@ export async function expenseChange(req: Request, env: Env, con: ConRow, action:
   return json({ok:true});
 }
 
+/** Heruntergeladene Belege aus der Datenbank nehmen (Verwaltung › Ausgaben › „Belege auslagern“). */
+export async function receiptsRemove(req: Request, env: Env, con: ConRow) {
+  await admin(req,env,con);
+  if (isDemo(env)) throw new ApiError(403,'In der Demo lassen sich Belege nicht entfernen.');
+  return removeReceipts(env,con.id,await readBody(req));
+}
 export async function receiptDownload(req: Request, env: Env, con: ConRow) {
   await admin(req,env,con);
   const f = await expenseFile(env, con.id, new URL(req.url).searchParams.get('id') || '');

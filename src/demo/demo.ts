@@ -35,10 +35,11 @@ export const DEMO_API_ALLOWED = new Set([
   'GET /api/demo', 'POST /api/demo/login', 'POST /api/demo/person', 'GET /api/demo/postausgang', 'POST /api/demo/zuruecksetzen', // prüfen selbst
   'POST /api/admin/theme', // Farbschema der Startseite: harmlos, das des echten Admins kommt beim Zurücksetzen wieder (demo-basis.ts)
   'POST /api/stoerung', 'GET /api/sprache.js', 'GET /api/i18n-en.js', // eigene Sprache wählt jeder per Cookie
-  'GET /api/admin/vorlagen', 'POST /api/admin/vorlagen/loeschen', // Con-Vorlagen: der Demo-Reset räumt sie auf
+  'GET /api/admin/vorlagen', 'POST /api/admin/vorlagen/loeschen', 'POST /api/admin/vorlagen/vergleich', // Con-Vorlagen: der Demo-Reset räumt sie auf
   'GET /api/admin/statistik', 'GET /api/admin/kennzahlen', 'POST /api/admin/kennzahlen/loeschen', // Kennzahlen: der Demo-Reset legt sie neu an
-  'GET /api/admin/guv', 'GET /api/admin/euer', 'GET /api/admin/euer/buchungsliste', 'GET /api/admin/finanzamt', 'POST /api/admin/finanzamt', 'POST /api/admin/finanzamt/rechnung', // Daten fürs Finanzamt: in der Demo nur Muster (Demo-Daten, ausdrücklich gekennzeichnet)
+  'GET /api/admin/guv', 'GET /api/admin/euer', 'GET /api/admin/euer/buchungsliste', 'GET /api/admin/finanzamt', 'POST /api/admin/finanzamt', 'POST /api/admin/finanzamt/rechnung', 'POST /api/admin/finanzamt/rechnungen', // Daten für die Steuer: in der Demo nur Muster (Demo-Daten, ausdrücklich gekennzeichnet)
   'POST /api/admin/finanzamt/beleg',
+  'GET /api/admin/finanzhinweis', // in der Demo gibt es nichts zu bestätigen (finanz-hinweis.ts)
   'GET /api/admin/verbrauch', // ohne Schlüssel Beispielwerte, mit Schlüssel der echte Verbrauch der Demo-Instanz (verbrauch.ts)
 ]);
 export const DEMO_API_BLOCKED = new Set([
@@ -46,15 +47,15 @@ export const DEMO_API_BLOCKED = new Set([
   'GET /api/admin/auskunft', 'POST /api/admin/auskunft', 'POST /api/admin/auskunft/vorschau', 'POST /api/admin/auskunft/senden', 'POST /api/admin/auskunft/erledigt',
   // Sicherungen enthalten die Daten aller; in der Demo setzt ohnehin die Nacht zurück
   'GET /api/admin/sicherung', 'POST /api/admin/sicherung', 'GET /api/admin/sicherung/vergleich', 'GET /api/admin/sicherung/datei', 'POST /api/admin/sicherung/hochladen', 'POST /api/admin/sicherung/loeschen', 'POST /api/admin/sicherung/zurueck', 'POST /api/admin/sicherung/monatlich',
-  'POST /api/admin/finanzamt/ausgaben-loeschen', 'GET /api/admin/euer/datev', 'POST /api/admin/euer/datev',
-  'GET /api/admin/leistung', 'POST /api/admin/leistung', 'POST /api/admin/verbrauch',
+  'POST /api/admin/finanzamt/ausgaben-loeschen', 'POST /api/admin/finanzamt/stornieren', 'GET /api/admin/euer/datev', 'POST /api/admin/euer/datev',
+  'GET /api/admin/leistung', 'POST /api/admin/leistung', 'POST /api/admin/verbrauch', 'POST /api/admin/finanzhinweis',
   'POST /api/admin/update-ausblenden', 'POST /api/admin/github', 'POST /api/admin/name',
   'POST /api/admin/password', 'POST /api/admin/username',
   'POST /api/admin/2fa/start', 'POST /api/admin/2fa/enable', 'POST /api/admin/2fa/recovery', 'POST /api/admin/2fa/disable',
   'POST /api/admin/admins/add', 'POST /api/admin/admins/relink', 'POST /api/admin/admins/delete', 'POST /api/admin/feedback',
   'POST /api/admin/konten/modus', 'POST /api/admin/finanzamt/sperre', 'POST /api/admin/finanzamt/aufbewahrung', 'POST /api/admin/konten/loeschfrist', 'POST /api/admin/konten/frischer-link', 'GET /api/admin/zahlungen', 'POST /api/admin/zahlungen/csv', 'POST /api/admin/zahlungen/loeschen', 'POST /api/admin/konten/zuruecksetzen', 'POST /api/admin/konten/loeschen', 'POST /api/admin/mail',
   'POST /api/admin/archiv-loeschen', 'POST /api/cons/status', 'POST /api/cons/delete', 'POST /api/admin/protokoll/einstellungen',
-  'POST /api/admin/currency', 'POST /api/admin/sprache', 'POST /api/admin/zeitformat', 'POST /api/admin/impressum', 'POST /api/admin/land', // Impressum: in der Demo festes Beispiel // Sprache/Zeitformat für alle: würde allen Demo-Besuchern umstellen
+  'POST /api/admin/currency', 'POST /api/admin/sprache', 'POST /api/admin/zeitformat', 'POST /api/admin/impressum', 'POST /api/admin/land', 'POST /api/admin/land/rechtsform', // Impressum: in der Demo festes Beispiel // Sprache/Zeitformat für alle: würde allen Demo-Besuchern umstellen
 ]);
 /** Adressen einer Con, die nur echte Admins dürfen (alles andere setzt die nächtliche Rückkehr der Demo-Daten zurück). */
 export const DEMO_CON_BLOCKED = new Set(['POST orga/rechnungen/aussteller', 'POST orga/keys', 'POST orga/keys/delete', 'POST orga/kueche/links', 'POST orga/kueche/links/delete', 'POST orga/module', 'POST orga/raumplan/bild', 'POST orga/raumplan/loeschen', 'POST orga/raumplan/skizze',
@@ -104,7 +105,7 @@ export async function demoReset(env: Env, now = Date.now()) {
   // … und Kennzahlen der laufenden Demo-Con (sonst gäbe es sie erst nach dem Ende), damit Verwaltung › Kennzahlen und der Vergleich etwas zeigen
   const con = await env.DB.prepare('SELECT * FROM cons WHERE slug = ?').bind(DEMO_SLUG).first<ConRow>();
   if (con) await captureStats(env, con, undefined, true).catch(e => console.error('Demo-Kennzahlen', e));
-  // … und Muster-Rechnungen, damit Verwaltung › Rechnungen und „Daten fürs Finanzamt“ etwas zeigen
+  // … und Muster-Rechnungen, damit Verwaltung › Rechnungen und „Daten für die Steuer“ etwas zeigen
   if (con) await demoInvoices(env, con).catch(e => console.error('Demo-Rechnungen', e));
   // Wer die Pinnwand gerade offen hat, hängt noch an der alten Con: Live-Verbindung trennen, dann holt sich die Seite die frischen Daten
   for (const c of before) {

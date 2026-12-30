@@ -8,7 +8,7 @@ const NEXT = JSON.parse(fs.readFileSync(path.join(OUT, '../../package.json'), 'u
 const auf = id => p => p.evaluate(x => document.getElementById(x).click(), id), tisch = /Tisch eröffnen|Open a table|Open table/;
 /** Eine Testperson meldet sich an und bekommt die Zusage; zurück kommt die Adresse von „Meine Anmeldung“. */
 const meine = async lang => {
-  const day = (await api(K + 'anmeldung')).con.firstDay, r = await api(K + 'anmeldung', { email: 'anna.' + lang + '@example.invalid', inviteOk: false, payWay: 'transfer', persons: [{ firstName: 'Anna', lastName: 'Beispiel', stay: 'day', days: [day] }] });
+  const f = await api(K + 'anmeldung'), day = f.con.firstDay, mealAnswers = Object.fromEntries((f.mealQuestions || []).flatMap(q => q.slots.map(x => [x.id, true]))), r = await api(K + 'anmeldung', { email: 'anna.' + lang + '@example.invalid', inviteOk: false, payWay: 'transfer', persons: [{ firstName: 'Anna', lastName: 'Beispiel', stay: 'day', days: [day], mealAnswers }] });
   const x = (await api(K + 'orga/anmeldung/liste?q=Beispiel', undefined, admin())).registrations.find(y => y.ref === r.ref);
   if (!x) throw new Error('Testanmeldung nicht gefunden: ' + r.ref); if (r.status !== 'confirmed') await api(K + 'orga/anmeldung/entscheiden', { ids: [x.id], decision: 'zusage', subject: 'Zusage', body: 'Hallo {Vorname}\n{Zahlung}' }, admin()).catch(e => console.log(e.message));
   return '/c/demo/anmeldung#t=' + r.token;
@@ -43,7 +43,8 @@ const BILDER = [
   ['zusage', 'admin', V + 'anmeldungen', PC, async p => { await p.getByRole('checkbox', { name: /: Vera Lorenz$/ }).check(); /* beim Namen: Zugesagte haben kein Kästchen */ await p.getByRole('button', { name: /^(Zusage|Accept)/ }).first().click(); }, { h: 700, dlg: 1 }],
   ['zimmerplan', 'admin', V + 'zimmerplan', PC, null, { h: 600 }],
   ['kueche', 'admin', V + 'kueche', PC, null, { h: 760 }],
-  ['essensabfragen', 'admin', V + 'essensabfragen', PC, null, { h: 600 }],
+  ['rueckfrage', 'admin', V + 'infos', PC, async p => { await p.getByText(/^(Mit Rückfrage zum Essen|With a question about meals)$/).first().click(); await p.locator('.picks input').first().check(); await p.locator('.picks').first().evaluate(e => { e.closest('.card').scrollIntoView(); scrollBy(0, -130); }); }, { h: 700, ab: '.picks' }],
+  ['mahlzeiten', 'admin', V + 'essen', PC, async p => { await p.locator('#mahlzeiten .occ-row').first().waitFor(); await p.waitForTimeout(400); await p.locator('#mahlzeiten').getByRole('button', { name: /^(Bearbeiten|Edit)$/ }).click(); await p.locator('#mahlzeiten').evaluate(e => { document.querySelectorAll('.vw-top, #leiste').forEach(x => { x.style.position = 'static'; }); e.scrollIntoView(); scrollBy(0, -12); }); }, { h: 600 }],
   ['essensplan', 'admin', V + 'essensplan', PC, null, { h: 560 }],
   ['rezepte', 'admin', V + 'rezepte', PC, null, { h: 560 }],
   ['personen', 'admin', V + 'personen', PC, null, { h: 480 }],
@@ -53,6 +54,7 @@ const BILDER = [
   ['orgalinks', 'admin', V + 'orgalinks', PC, null, { h: 330 }],
   ['datenschutz', 'admin', V + 'datenschutz', PC, null, { h: 600 }],
   ['guv', 'admin', E + 'guv', PC, null, { h: 720 }],
+  ['rechnungen', 'admin', V + 'rechnung', PC, null, { h: 640 }],
   ['statistik', 'admin', E + 'statistik', PC, p => p.locator('.st-tile, .st-kachel, [role=tabpanel]').first().waitFor(), { h: 820 }],
   ['sicherung', 'admin', E + 'sicherung', PC, async p => { await p.locator('.set-body .btn-primary').first().click(); await p.locator('.sys-row').first().waitFor(); await p.waitForTimeout(3500); }, { h: 520 }],
   ['verbrauch', 'admin', E + 'verbrauch', PC, async p => { await p.locator('.vb-week').waitFor(); await p.locator('.set-body .note').evaluate(n => n.remove()); }, { h: 860 }],

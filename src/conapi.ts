@@ -9,8 +9,8 @@ import { whenText, zonedMs } from './tz';
 import { MODULE_OFF_MSG, modulesOf, routeModule } from './modulkatalog';
 import { modulesGet, modulesSave } from './modulverwaltung';
 import { ApiError } from './http';
-import { expenseCreate, expenseChange, expenseList, receiptDownload } from './module/ausgaben/ausgaben';
-import { myInvoicePdf, rechnungCancel, rechnungCreate, rechnungOverview, rechnungMarge, rechnungPdf, rechnungPreview, rechnungSaveCfg, rechnungSaveIssuer, rechnungSend } from './module/rechnung/rechnung';
+import { expenseCreate, expenseChange, expenseList, receiptDownload, receiptsRemove } from './module/ausgaben/ausgaben';
+import { myInvoicePdf, rechnungCancel, rechnungCheck, rechnungCreate, rechnungOverview, rechnungMarge, rechnungNotice, rechnungPdf, rechnungPreview, rechnungSample, rechnungSaveCfg, rechnungSaveIssuer, rechnungSend } from './module/rechnung/rechnung';
 import { langOf } from './i18n/i18n';
 import { ARCHIVED_MSG, loadCon, orgaOf, type ConRow } from './con';
 import { board } from './module/pinnwand/board';
@@ -32,7 +32,7 @@ import { libraryDelete, libraryList, libraryReset, librarySave } from './module/
 import { cookingAddEntry, cookingDeleteEntry, cookingDeleteRecipe, cookingOverview, cookingSaveRecipe, cookingTeamPeople } from './module/selbstversorger/cooking';
 import { answerMeal, deleteMealPoll, listMeals, mealReport, myMeals, saveMealPoll, signupPollsOverview } from './module/essen/meals';
 import { inviteGuests, inviteManual, inviteOptout, invitePreview, inviteOverview, invitePrefill, inviteQueue, inviteResend, inviteSendNow } from './module/einladungen/invites';
-import { assignRoom, checkIn, kitchen, linkBoard, regCsv, regDelete, regList, regUpdate, roomApply, roomProposal, capacityPreview, waitMove, personFacts, personHelper, changeAllergy, deleteAllergy, personMeal, setKitchenCount } from './module/anmeldung/regadmin';
+import { assignRoom, checkIn, kitchen, linkBoard, regCsv, regDelete, regList, regRecalc, regUpdate, roomApply, roomProposal, capacityPreview, waitMove, personFacts, personHelper, changeAllergy, deleteAllergy, personMeal, setKitchenCount } from './module/anmeldung/regadmin';
 import { purgeAuto, purgeBoard, purgeMessages, purgeOverview, purgeRegistrations, purgeSensitive, qrCode } from './purge';
 import { dataReportPreview, dataReportSend } from './module/anmeldung/auskunft';
 import { mailingCreate, mailingOverview, mailingPreview, mailingSendNow, mailingTest, decide, regMail } from './module/rundmail/rundmail';
@@ -46,7 +46,6 @@ import { conStats } from './kennzahlen';
 import { accessReset, accessSend, accessSendAll, accountForgot, accountLink, accountLinkAgain, accountLogin, accountSession, accountSetup, accountSetupCheck } from './module/konten/accounts';
 import { boardAccess, cancelRegistration, deleteRegistration, myRegistration, resendLink, signup, signupForm, usernameCheck, updateRegistration } from './module/anmeldung/signup';
 import { bookingPreview, bookingSave } from './module/anmeldung/buchung';
-import { bankBook, bankKeys } from './module/anmeldung/kontoabgleich';
 import { deleteLodgingType, getRegAdmin, renameLodging, saveLodgingType, saveRegSettings } from './module/anmeldung/registration';
 import { addItem, deleteItem, inbox, listMarket, markRead, sendMessage, updateItem } from './module/flohmarkt/market';
 import { addMessage, deleteMessage, ics, orgaDelete, orgaRemovePin, orgaRename, seen } from './module/pinnwand/extras';
@@ -172,8 +171,8 @@ const plain: Record<string, H> = {
   'GET orga/anmeldung/zimmer-vorschlag': roomProposal,
   'POST orga/anmeldung/zimmer-zuweisen': roomApply,
   'POST orga/anmeldung/plaetze-vorschau': capacityPreview,
+  'POST orga/anmeldung/nachrechnen': regRecalc,
   'POST orga/anmeldung/warteliste': waitMove,
-  'GET orga/anmeldung/kontoabgleich': bankKeys,
   'GET orga/schnellauswahl': quickPicksGet,
   'POST orga/schnellauswahl': quickPicksSave,
   'POST orga/rundmail/probe': mailingTest,
@@ -221,11 +220,15 @@ const plain: Record<string, H> = {
   'POST orga/ausgaben/bezahlen': (req, env, con) => expenseChange(req, env, con, 'pay'),
   'POST orga/ausgaben/stornieren': (req, env, con) => expenseChange(req, env, con, 'cancel'),
   'GET orga/ausgaben/beleg': receiptDownload,
+  'POST orga/ausgaben/belege-entfernen': receiptsRemove,
   'GET orga/rechnungen': rechnungOverview,
   'GET orga/rechnungen/marge': rechnungMarge,
   'POST orga/rechnungen/aussteller': rechnungSaveIssuer,
   'POST orga/rechnungen/einstellungen': rechnungSaveCfg,
   'POST orga/rechnungen/vorschau': rechnungPreview,
+  'POST orga/rechnungen/beispiel': rechnungSample,
+  'POST orga/rechnungen/hinweis': rechnungNotice,
+  'POST orga/rechnungen/pruefen': rechnungCheck,
   'POST orga/rechnungen/erstellen': rechnungCreate,
   'GET orga/module': modulesGet,
   'POST orga/module': modulesSave,
@@ -320,7 +323,7 @@ async function route(req: Request, env: Env, url: URL, con: ConRow, rest: string
   // Abmelden von Einladungen geht immer (Datenschutz).
   if (con.status === 'archived' && rest !== 'einladung/abmelden') {
     if (!(await orgaOf(req, env, con)).admin) throw new ApiError(410, ARCHIVED_MSG, { archived: true });
-    if (req.method === 'POST' && (ARCHIVE_CLOSED.has(rest) || /^orga\/people\/[^/]+\/(?!delete$)/.test(rest))) throw new ApiError(409, 'Diese Con ist archiviert und lässt sich hier nur noch ansehen. Zum Ändern stell sie auf der Startseite unter „⋯“ auf „Wieder aktiv“.');
+    if (req.method === 'POST' && (ARCHIVE_CLOSED.has(rest) || /^orga\/people\/[^/]+\/(?!delete$)/.test(rest))) throw new ApiError(409, 'Das geht nicht mehr, weil diese Con archiviert ist. Anmeldungen, Zahlungen, Rechnungen und Ausgaben kannst du weiter bearbeiten. Für alles andere stell die Con auf der Startseite unter „⋯“ auf „Wieder aktiv“.');
     if (req.method === 'POST' && !isOrgaPath && !rest.startsWith('me') && rest !== 'seen') throw new ApiError(403, 'Diese Con ist archiviert, nur noch zum Ansehen.');
   }
   if (req.method === 'POST' && (MESSAGE.test(rest) || rest === 'push/subscribe')) needMessages(con); // „Private Nachrichten löschen“ nach der Con
@@ -354,8 +357,6 @@ async function route(req: Request, env: Env, url: URL, con: ConRow, rest: string
   if (rest === 'orga/anmeldung/papierkorb' && req.method === 'GET') { await requireOrga(req, env, con); return trashList(env, con); }
   m = rest.match(/^orga\/anmeldung\/papierkorb\/([0-9a-f-]{36})\/(zurueck|loeschen)$/);
   if (m && req.method === 'POST') { await requireOrga(req, env, con); return m[2] === 'zurueck' ? trashRestore(req, env, con, m[1]) : trashErase(env, con, m[1]); }
-  m = rest.match(/^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/eingang$/);
-  if (m && req.method === 'POST') return bankBook(req, env, con, m[1]);
   m = rest.match(/^orga\/anmeldung\/reg\/([0-9a-f-]{36})(\/delete)?$/);
   if (m && req.method === 'POST') return (m[2] ? regDelete : regUpdate)(req, env, con, m[1]);
   m = rest.match(/^orga\/anmeldung\/person\/([0-9a-f-]{36})\/(zimmer|checkin|pinnwand|angaben|essen|helfer)$/);

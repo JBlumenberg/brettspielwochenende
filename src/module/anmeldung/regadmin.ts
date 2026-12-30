@@ -3,16 +3,19 @@ import { trashStmt } from '../../papierkorb';
 // @ts-ignore – reines JavaScript-Modul der Oberfläche; „keine“ zählt überall gleich nicht als Allergie
 import { hideNames, noAllergy } from '../../../public/allergiegruppen.js';
 import { currency } from '../../currency';
-import { fireAuto } from '../rechnung/billing';
+import { billingOf, cleanBilling, fireAuto } from '../rechnung/billing';
+import { staleInvoices, yearSums } from '../rechnung/rechnung';
 import { plain } from '../../richtext';
 import { keepPaymentsStmt } from '../../zahlungen';
 import { guarded } from '../../folge';
 import type { Env } from '../../env';
 import { presentDays, signupPolls } from '../essen/meals';
+import { type Answer, type Verdict, boardAnswers, stampAnswers, verdicts } from '../essen/antworten';
+import { KITCHEN_MEALS, type KMeal, countMode, mealsOfStay } from '../essen/zaehlung';
 import { accountsOfCon, failedAccess, kickAccess, revokeAccessStmts } from '../konten/accounts';
 import { deleteCookStmt } from '../selbstversorger/cooking';
 import { mailCfg as mailReady } from '../../mail';
-import { ApiError, json, readBody } from '../../http';
+import { ApiError, json, needSeen, readBody } from '../../http';
 import { type ConRow, bump, range, requireDecider, requireOrga, settingsOf, DECIDE_ADMIN_MSG, PRICE_ADMIN_MSG, reauthLive } from '../../con';
 import { line, multiline, nameKey } from '../../rules';
 import { randomToken, sha256Hex } from '../../crypto';
@@ -20,15 +23,16 @@ import { mailBudget, mailCfg, sendWithImage } from '../../mail';
 import { mealPlanOf } from '../essen/plan';
 import { PAY_IMAGE_NOTE, payImage } from '../../girocode';
 import { datePlus, whenText } from '../../tz';
-import { cents, euro, loadRegSettings, mealRule, tariffEffect } from './registration';
+import { type RegSettings, cents, centsSum, euro, loadRegSettings, mealRule, tariffEffect } from './registration';
 import { cancelText, euroL, namesRef, payRef, withTexts } from '../../textvars';
 import { type PersonRow, cancelFreeNow, cancelPolicy, contractText, costOf, helperSums, allHelpers, openAmount, refundOf, toIn, typesOf, refText } from './signup';
 import { modulesOf, paidOk } from '../../modulkatalog';
 import { type Lang, defaultLang, keep, langOf, t, tf } from '../../i18n/i18n';
 import { note } from '../protokoll/protokoll';
-import { paidSoFar, receivedMs } from './kontoabgleich';
-import { type EventRow, paymentParts } from '../../geldfluss';
-import { rememberSplit, taxSplitOf } from '../../euer';
+import { paidSoFar, receivedMs } from './zahlung';
+import { type EventRow, firstDay, paymentParts } from '../../geldfluss';
+import { zonedParts } from '../../tz';
+import { rememberSplit, taxHold, taxIfBack, taxOfPart, taxSplitOf } from '../../euer';
 import { dateLocale } from '../../land';
 
 /**
@@ -39,7 +43,7 @@ const fail = (status: number, msg: string, data?: Record<string, unknown>): neve
 const BUSY = 'Die Daten wurden gerade geändert. Bitte versuche es erneut.';
 const STATUS = ['pending', 'confirmed', 'waitlist', 'ghost', 'cancelled'] as const;
 
-interface Reg { id: string; ref_no: number; email: string; status: string; note: string; orga_note: string; amount: number; amount_override: number | null;
+interface Reg { agreed?: string | null; id: string; ref_no: number; email: string; status: string; note: string; orga_note: string; billing?: string; amount: number; amount_override: number | null;
   paid_ms: number | null; paid_amount: number | null; invite_ok: number; created_ms: number; updated_ms: number; status_ms: number; access_sent_ms?: number | null; helper?: number; waived?: number; invite_id?: string | null; refund_ms?: number | null; refund_amount?: number | null; cancel_free?: number | null; wait_sort?: number | null }
 interface Per { id: string; registration_id: string; sort: number; first_name: string; last_name: string; nickname: string; email: string | null; stay: string; days: string;
   lodging_type_id: string | null; lodging_id: string | null; meals: number; diet: string; allergies: string; roommate_wish: string; room_group: number; checked_in_ms: number | null; person_id: string | null; minor: number; guardian: string; gender: string; smoker: string; meal_answers: string; tariff_id: string; pay_way: string; helper: number }
@@ -58,7 +62,7 @@ const refOf = (prefix: string, n: number) => (prefix ? prefix + '-' : '') + Stri
 
 /** Orga: alle Anmeldungen mit Personen, Zimmern und Summen. */
 export async function regList(req: Request, env: Env, con: ConRow) {
-  await requireOrga(req, env, con);
+  const who = await requireOrga(req, env, con);
   const [s, d, accts, missed] = await Promise.all([loadRegSettings(env, con), loadAll(env, con), accountsOfCon(env, con.id), failedAccess(env, con.id)]);
   const statusOf = new Map(d.regs.map(r => [r.id, r.status]));
   const typeName = new Map(d.types.map(t => [t.id, t.name])), roomLabel = new Map(d.rooms.map(r => [r.id, r.label]));
@@ -66,6 +70,11 @@ export async function regList(req: Request, env: Env, con: ConRow) {
   const boardName = new Map(d.board.map(b => [b.id, b.name + (b.nickname ? ' (' + b.nickname + ')' : '')]));
   const byReg = new Map<string, Per[]>();
   for (const p of d.pers) { if (!byReg.has(p.registration_id)) byReg.set(p.registration_id, []); byReg.get(p.registration_id)!.push(p); }
+  // Abgeschlossene Rückzahlungen, deren Anmeldung es noch gibt (zu viel Gezahltes, frühere Stornierung): was zusammen gebucht wurde, ist eine
+  const returned = new Map<string, { at: number; amount: number; ms: number }[]>();
+  for (const x of (await env.DB.prepare('SELECT registration_id AS id, created_ms AS at, SUM(amount) AS amount, MAX(refund_ms) AS ms FROM payment_records WHERE con_id = ? AND registration_id IS NOT NULL AND refund_ms IS NOT NULL AND refund_amount = amount GROUP BY registration_id, created_ms ORDER BY created_ms')
+    .bind(con.id).all<{ id: string; at: number; amount: number; ms: number }>()).results) returned.set(x.id, [...(returned.get(x.id) || []), { at: x.at, amount: x.amount, ms: x.ms }]);
+  const unpriced = who.admin ? await unpricedOf(env, con, s, d.regs, id => byReg.get(id) || []) : new Map<string, { total: number }>();
   const person = (p: Per) => ({
     id: p.id, firstName: p.first_name, lastName: p.last_name, nickname: p.nickname, email: p.email, stay: p.stay, days: JSON.parse(p.days || '[]'),
     lodgingTypeId: p.lodging_type_id, typeName: p.lodging_type_id ? typeName.get(p.lodging_type_id) || '' : '', lodgingId: p.lodging_id, roomLabel: p.lodging_id ? roomLabel.get(p.lodging_id) || '' : '',
@@ -77,11 +86,13 @@ export async function regList(req: Request, env: Env, con: ConRow) {
     board: p.person_id ? boardName.get(p.person_id) || null : null, boardId: p.person_id,
     account: accts.get(p.id) || null,
   });
+  const invoicing = !!who.admin && !!modulesOf(con).rechnung; // Rechnungsadressen sehen und ändern nur Admins
   const registrations = d.regs.map(r => ({
+    ...(invoicing ? { billing: billingOf(r.billing) } : {}),
     id: r.id, ref: refOf(s.refPrefix, r.ref_no), refNo: r.ref_no, email: r.email, status: r.status, statusMs: r.status_ms, createdMs: r.created_ms, updatedMs: r.updated_ms,
     waitKey: r.wait_sort ?? r.created_ms, // Platz auf der Warteliste: nach Anmeldezeitpunkt, außer ein Admin hat umsortiert
     payWay: byReg.get(r.id)?.[0]?.pay_way || '', payWayName: wayName(byReg.get(r.id)?.[0]?.pay_way || '', 'de'), note: r.note, orgaNote: r.orga_note, amount: r.amount_override ?? r.amount, amountCalc: r.amount, amountOverride: r.amount_override,
-    paidMs: r.paid_ms, paidAmount: r.paid_amount,
+    paidMs: r.paid_ms, paidAmount: r.paid_amount, moneySeen: moneyState(r), returned: returned.get(r.id) || [],
     // bezahlt und seitdem teurer bzw. billiger geworden
     open: r.paid_ms ? openAmount(r) : 0, over: r.paid_ms && r.paid_amount !== null ? Math.max(0, r.paid_amount - (r.amount_override ?? r.amount)) : 0, inviteOk: !!r.invite_ok, helper: !!r.helper, waived: r.waived || 0, invited: !!r.invite_id, persons: (byReg.get(r.id) || []).map(person),
     accessMs: r.access_sent_ms && r.access_sent_ms > 1 ? r.access_sent_ms : null, accessLegacy: r.access_sent_ms === 1,
@@ -105,7 +116,7 @@ export async function regList(req: Request, env: Env, con: ConRow) {
     payChoice: wayChoice(s), payment: modulesOf(con).zahlung, // „Preise & Zahlung“ aus: Liste ohne Beträge und „bezahlt“
     refPrefix: s.refPrefix, nightPlaces: s.nightPlaces ?? d.rooms.reduce((a, r) => a + r.beds, 0), days, nights, timeZone: con.time_zone, conName: con.name, mailReady: !!(await mailReady(env)),
     accessOpen: d.regs.filter(x => x.access_sent_ms === 1 && x.status === 'confirmed' && paidOk(con, x)).length, // gelöschte haben 2
-    registrations,
+    invoicing, registrations, unpriced: [...unpriced].map(([id, c]) => ({ id, now: c.total })),
     maxDayGuests: s.maxDayGuests, maxWaitlist: s.maxWaitlist, trash: (await env.DB.prepare('SELECT COUNT(*) AS n FROM trash WHERE con_id = ?').bind(con.id).first<{ n: number }>())!.n, waitSorted: d.regs.some(r => r.status === 'waitlist' && r.wait_sort !== null), roomChoice: s.roomChoice !== false, genderDiverse: s.genderDiverse === true, askGender: s.askGender !== false, askSmoker: s.askSmoker !== false,
     tariffs: (s.tariffs || []).map(t => ({ id: t.id, label: t.label, effect: tariffEffect(t) })),
     mealQuestions: await signupPolls(env, con, false),
@@ -180,7 +191,39 @@ async function helperChange(env: Env, con: ConRow, reg: Reg, lang: Lang, helps: 
   return { before, after, fixed: fixed !== null, warnings, stmts: [
     ...persons.map(p => env.DB.prepare('UPDATE registrants SET helper = ? WHERE id = ?').bind(p.helper ? 1 : 0, p.id)),
     env.DB.prepare('UPDATE registrations SET helper = ?, amount = ?, waived = ?, amount_override = ?, updated_ms = ? WHERE id = ?').bind(all ? 1 : 0, sum.total, sum.waived, fixed, Math.max(Date.now(), reg.updated_ms + 1), reg.id),
+    ...(reg.paid_ms ? await taxHold(env, con, { reg: { id: reg.id, amount: sum.total, amount_override: fixed, waived: sum.waived, agreed: reg.agreed ?? null, persons } }) : []),
   ] };
+}
+/**
+ * Anmeldungen über 0, die mit den jetzigen Preisen etwas kosten würden: Bei der Anmeldung war für ihre Teilnahmeart noch kein Preis eingetragen.
+ * Helfer, festgelegte Beträge und behaltene Beiträge zählen nicht. Ergebnis: id → heutiger Preis.
+ */
+async function unpricedOf(env: Env, con: ConRow, s: RegSettings, regs: Reg[], perOf: (id: string) => Per[]) {
+  const out = new Map<string, { total: number; waived: number }>();
+  if (s.payment === false || !modulesOf(con).zahlung) return out;
+  const zero = regs.filter(r => r.amount === 0 && r.amount_override === null && !r.helper && !r.waived && r.status !== 'cancelled' && r.status !== 'purged');
+  if (!zero.length) return out;
+  const types = new Map((await typesOf(env, con)).map(t => [t.id, t]));
+  for (const r of zero) { const c = costOf(s, types, (perOf(r.id) as PersonRow[]).map(toIn)); if (c.total > 0) out.set(r.id, { total: c.total, waived: c.waived }); }
+  return out;
+}
+/** Admin: solche Anmeldungen mit den jetzigen Preisen nachrechnen (keep: die 0 bewusst festlegen). Schon vermerkte Zahlungen bleiben, der neue Betrag ist dann offen. */
+export async function regRecalc(req: Request, env: Env, con: ConRow) {
+  if (!(await requireOrga(req, env, con)).admin) fail(403, PRICE_ADMIN_MSG);
+  const b = await readBody(req), keep = b.keep === true;
+  if (!Array.isArray(b.ids) || !b.ids.length || b.ids.length > 500) fail(400, 'Bitte mindestens eine Anmeldung auswählen.');
+  const want = new Set((b.ids as unknown[]).map(String));
+  const r = await guarded(env, con.id, BUSY, async guard => {
+    const [s, d] = await Promise.all([loadRegSettings(env, con), loadAll(env, con)]);
+    const now = await unpricedOf(env, con, s, d.regs.filter(x => want.has(x.id)), id => d.pers.filter(p => p.registration_id === id)), rows = d.regs.filter(x => now.has(x.id));
+    if (rows.length) await env.DB.batch([...guard, ...rows.map(x => { const c = now.get(x.id)!, at = Math.max(Date.now(), x.updated_ms + 1);
+      return keep ? env.DB.prepare('UPDATE registrations SET amount_override = 0, updated_ms = ? WHERE id = ?').bind(at, x.id)
+        // „bezahlt“ bei 0: eingegangen ist nichts, der neue Betrag muss als offen gelten
+        : env.DB.prepare('UPDATE registrations SET amount = ?, waived = ?, agreed = NULL, paid_amount = CASE WHEN paid_ms IS NULL THEN paid_amount ELSE COALESCE(paid_amount, 0) END, updated_ms = ? WHERE id = ?').bind(c.total, c.waived, at, x.id); })]);
+    return { count: rows.length, sum: keep ? 0 : rows.reduce((a, x) => a + now.get(x.id)!.total, 0) };
+  });
+  if (r.count) note(env, keep ? 'Betrag 0 festgelegt bei ' + r.count + ' Anmeldungen' : r.count + ' Anmeldungen mit den jetzigen Preisen nachgerechnet, zusammen ' + euroL(r.sum));
+  return json({ ok: true, ...r });
 }
 /** „Helfer, ohne Kosten“ für eine Person der Anmeldung. */
 export async function personHelper(req: Request, env: Env, con: ConRow, id: string) {
@@ -199,13 +242,61 @@ export async function personHelper(req: Request, env: Env, con: ConRow, id: stri
 }
 
 /** Eingegangen und wieder zurückgezahlt: ein abgeschlossener Vorgang in den Zahlungsunterlagen (tax: Aufteilung auf Steuersätze, sofern nötig). */
-async function returnedStmts(env: Env, con: ConRow, reg: Reg, amount: number, paidMs: number, refundMs: number, now: number, tax: string | null) {
+async function returnedStmts(env: Env, con: ConRow, reg: Reg, amount: number, paidMs: number, refundMs: number, now: number, tax: string | null, layers: string | null) {
   const id = crypto.randomUUID();
-  return [env.DB.prepare(`INSERT INTO payment_records (id, con_id, con_name, ref, name, amount, paid_ms, refund_ms, refund_amount, created_ms, currency)
-      VALUES (?, ?, ?, ?, COALESCE((SELECT TRIM(first_name || ' ' || last_name) FROM registrants WHERE registration_id = ? ORDER BY sort LIMIT 1), ''), ?, ?, ?, ?, ?, ?)`)
-      .bind(id, con.id, con.name, refOf((await loadRegSettings(env, con)).refPrefix, reg.ref_no), reg.id, amount, paidMs, refundMs, amount, now, currency()),
-    ...(tax ? [env.DB.prepare('INSERT INTO payment_tax (id, con_id, groups) VALUES (?, ?, ?)').bind(id, con.id, tax)] : [])];
+  return [env.DB.prepare(`INSERT INTO payment_records (id, con_id, con_name, ref, name, amount, paid_ms, refund_ms, refund_amount, created_ms, currency, registration_id)
+      VALUES (?, ?, ?, ?, COALESCE((SELECT TRIM(first_name || ' ' || last_name) FROM registrants WHERE registration_id = ? ORDER BY sort LIMIT 1), ''), ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, con.id, con.name, refOf((await loadRegSettings(env, con)).refPrefix, reg.ref_no), reg.id, amount, paidMs, refundMs, amount, now, currency(), reg.id),
+    ...(tax ? [env.DB.prepare('INSERT INTO payment_tax (id, con_id, groups) VALUES (?, ?, ?)').bind(id, con.id, tax)] : []),
+    // Anzahlungsrechnung oder festgehaltene Steuer: Der abgeschlossene Teil behält genau die Steuer, mit der er einging
+    ...(layers ? [env.DB.prepare('INSERT INTO payment_tax_fixed (id, con_id, layers) VALUES (?, ?, ?)').bind(id, con.id, layers)] : [])];
 }
+
+/** `back` Cent als zurückgezahlt abschließen, genommen von der letzten Zahlung an rückwärts. Jede Zahlung behält ihren Tag. */
+async function takeBack(env: Env, con: ConRow, reg: Reg, back: number, parts: { ms: number; amount: number }[], refundMs: number, now: number) {
+  const [tax, exact] = [await taxSplitOf(env, con, reg.id), await taxOfPart(env, con, reg.id)], out: D1PreparedStatement[] = [];
+  for (let rest = back, i = parts.length - 1, top = parts.reduce((a, p) => a + p.amount, 0); rest > 0 && i >= 0; i--) {
+    const take = Math.min(rest, parts[i].amount); rest -= take;
+    out.push(...await returnedStmts(env, con, reg, take, parts[i].ms, refundMs, now, tax, exact && JSON.stringify(exact(top - take, top)))); top -= take;
+  }
+  return out;
+}
+/** Verlauf der Zahlungen einer Anmeldung, älteste zuerst. */
+const eventsOf = async (env: Env, regId: string) => (await env.DB.prepare('SELECT registration_id, paid, paid_ms, recorded_ms, details FROM payment_events WHERE registration_id = ? ORDER BY seq').bind(regId).all<EventRow>()).results;
+/** Rückzahlung am Tag `sent`: Bis dahin müssen mindestens `amount` Cent eingegangen sein (0: alle genannten Zahlungen). Verglichen werden Tage in der Zeitzone der Con. */
+function notBefore(con: ConRow, sent: number, parts: { ms: number; amount: number }[], amount: number) {
+  const day = (ms: number) => zonedParts(ms, con.time_zone).date, show = (d: string) => d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4), back = day(sent), days = parts.map(p => day(p.ms)).sort();
+  if (days[0] > back) fail(400, 'Bitte prüf den Tag bei „Überwiesen am“: Die Rückzahlung kann nicht vor dem Zahlungseingang am ' + show(days[0]) + ' liegen.');
+  const there = parts.reduce((a, p) => a + (day(p.ms) <= back ? p.amount : 0), 0);
+  if (amount && there < amount) fail(400, 'Bitte prüf den Tag bei „Überwiesen am“: Bis zum ' + show(back) + ' waren erst ' + euro(there) + ' eingegangen.');
+}
+
+/** Abgetrennte Rückzahlung (takeBack) wieder aufheben: Das Geld zählt wieder zur Anmeldung, jeder Teil an seinem Tag. Der Verlauf hält fest, was hier stand; er ist unveränderlich. */
+async function undoRefund(env: Env, con: ConRow, reg: Reg, at: unknown, taxOk: boolean, before: number, first: number | null) {
+  const { results } = await env.DB.prepare('SELECT id, amount, paid_ms, refund_ms, created_ms FROM payment_records WHERE con_id = ? AND registration_id = ? AND created_ms = ? AND refund_ms IS NOT NULL AND refund_amount = amount ORDER BY rowid DESC') // takeBack nimmt von der letzten Zahlung an rückwärts: umgekehrt stehen sie wieder in der alten Reihenfolge, kein Cent Steuer verrutscht
+    .bind(con.id, reg.id, Number(at)).all<{ id: string; amount: number; paid_ms: number; refund_ms: number; created_ms: number }>();
+  if (!results.length) fail(409, STALE, { stale: true });
+  const ids = JSON.stringify(results.map(x => x.id)), years = taxOk ? [] : await taxIfBack(env, con, reg.id, results.map(x => x.id));
+  if (years.length) fail(409, 'Dadurch ändert sich die Umsatzsteuer, die auf dieser Zahlung lag (' + yearSums(years) + '), weil die Steuer der Con seither anders eingestellt ist. Hast du diese Zeit schon gemeldet, klär das vorher mit deiner Steuerberatung. Trotzdem berichtigen?', { confirm: 'taxOk' });
+  const stmts: D1PreparedStatement[] = []; let paid = before, ms = first;
+  for (const x of results) {
+    paid += x.amount; ms = ms === null ? x.paid_ms : Math.min(ms, x.paid_ms);
+    stmts.push(env.DB.prepare('UPDATE registrations SET booking_details = ? WHERE id = ?').bind(JSON.stringify({ received: x.paid_ms, undo: { amount: x.amount, refunded: x.refund_ms, recorded: x.created_ms } }), reg.id),
+      env.DB.prepare('UPDATE registrations SET paid_ms = ?, paid_amount = ? WHERE id = ?').bind(ms, paid, reg.id));
+  }
+  stmts.push(env.DB.prepare('UPDATE registrations SET booking_details = NULL, updated_ms = ? WHERE id = ?').bind(Date.now(), reg.id));
+  for (const t of ['payment_records', 'payment_tax', 'payment_tax_fixed']) stmts.push(env.DB.prepare('DELETE FROM ' + t + ' WHERE id IN (SELECT value FROM json_each(?))').bind(ids));
+  return { stmts, paid, ms: ms!, parts: results.map(x => ({ ms: x.paid_ms, amount: x.amount })) };
+}
+
+/**
+ * Stand von Zahlung, Rückzahlung, Betrag und Status als Text. Die Liste schickt ihn beim Buchen zurück: Passt er nicht mehr, hat jemand anderes (oder ein Doppelklick)
+ * schon gebucht, oder die Buchung ist inzwischen teurer, billiger oder storniert. Dann entscheidet die Orga erst mit dem neuen Stand vor Augen.
+ */
+const STALE = 'Die Anmeldung oder ihre Zahlung wurde inzwischen geändert. Es wurde nichts gespeichert, die Liste zeigt jetzt den neuen Stand. Bitte prüf ihn und trag deine Änderung bei Bedarf noch einmal ein.';
+const moneyState = (r: Pick<Reg, 'paid_ms' | 'paid_amount' | 'refund_ms' | 'refund_amount' | 'amount' | 'amount_override' | 'status'>) => [r.paid_ms, r.paid_amount, r.refund_ms, r.refund_amount, r.amount_override ?? r.amount, r.status].map(x => x ?? '').join('|');
+
+const OTHER_MONEY = 'Die Rechnung {*} nennt andere Zahlungen, als jetzt vermerkt sind. Bitte prüf sie, storniere sie bei Bedarf und stell sie neu aus.';
 
 /** Orga ändert eine Anmeldung: Status, bezahlt, Betrag, Bemerkung. Nachrücken nur hier – nie automatisch. */
 export async function regUpdate(req: Request, env: Env, con: ConRow, id: string) {
@@ -213,9 +304,19 @@ export async function regUpdate(req: Request, env: Env, con: ConRow, id: string)
   const b = await readBody(req);
   const { reg, warnings } = await guarded(env, con.id, BUSY, async guard => {
     const reg = await regRow(env, con, id), now = Date.now(), stmts: D1PreparedStatement[] = [], warnings: string[] = [];
+    // Stand der Zahlung nach den schon geprüften Schritten dieses Aufrufs: Ein Aufruf kann mehreres auf einmal ändern (Status, Betrag, Zahlung, Rückzahlung)
+    const books = b.paid !== undefined || b.refunded !== undefined || b.overRefund !== undefined || b.undoRefund !== undefined;
+    if (books) needSeen(req, b.moneySeen);
+    if (books || b.amountOverride !== undefined) {
+      if ((b.moneySeen !== undefined && b.moneySeen !== null && b.moneySeen !== moneyState(reg)) || (b.settle === true && b.openSeen !== undefined && b.openSeen !== openAmount(reg)))
+        fail(409, STALE, { stale: true });
+    }
+    const cur = { amount: reg.amount, amount_override: reg.amount_override, paid_ms: reg.paid_ms, paid_amount: reg.paid_amount, refund_ms: reg.refund_ms, refund_amount: reg.refund_amount };
     // Zusage, Warteliste, Ghosten entscheiden nur Admins; Stornieren darf die Orga
     if (b.status !== undefined && b.status !== reg.status && b.status !== 'cancelled' && !who.admin) fail(403, DECIDE_ADMIN_MSG);
     if ((b.helper !== undefined || b.amountOverride !== undefined) && !who.admin) fail(403, PRICE_ADMIN_MSG);
+    if (b.billing !== undefined && !who.admin) fail(403, 'Rechnungsadressen ändern nur Admins.');
+    if (b.billing !== undefined && !modulesOf(con).rechnung) fail(409, 'Das Modul „Rechnungen“ ist für diese Con ausgeschaltet.');
     if (b.status !== undefined && b.status !== reg.status) {
       const st = String(b.status);
       if (!(STATUS as readonly string[]).includes(st)) fail(400, 'Ungültiger Status.');
@@ -226,10 +327,13 @@ export async function regUpdate(req: Request, env: Env, con: ConRow, id: string)
           // Den erstatteten Anteil abschließen. Nur der verbleibende Anteil gehört zur neuen Zusage.
           const paid = reg.paid_amount ?? reg.amount_override ?? reg.amount;
           const returned = reg.refund_amount ?? paid, balance = Math.max(0, paid - returned);
-          if (returned > 0) stmts.push(...await returnedStmts(env, con, reg, Math.min(returned, paid), reg.paid_ms, reg.refund_ms, now, await taxSplitOf(env, con, reg.id)));
+          const parts = paymentParts(paid, reg.paid_ms, await eventsOf(env, reg.id)), first = firstDay(parts, balance);
+          if (returned > 0) stmts.push(...await takeBack(env, con, reg, Math.min(returned, paid), parts, reg.refund_ms, now));
           stmts.push(env.DB.prepare('UPDATE registrations SET paid_ms = ?, paid_amount = ?, refund_ms = NULL, refund_amount = NULL WHERE id = ?')
-            .bind(balance ? reg.paid_ms : null, balance || null, reg.id));
+            .bind(first, balance || null, reg.id));
+          cur.paid_ms = first; cur.paid_amount = balance || null;
         } else if (reg.refund_ms) stmts.push(env.DB.prepare('UPDATE registrations SET refund_ms = NULL, refund_amount = NULL WHERE id = ?').bind(reg.id)); // Rückzahlung ohne Zahlung (Altbestand): zählt nicht gegen eine neue Zahlung
+        cur.refund_ms = cur.refund_amount = null;
       }
       // Storniert die Orga: gleiche Frist wie beim Selbststornieren (festgehalten); sonst gilt sie nicht mehr
       const free = st === 'cancelled' ? cancelFreeNow(cancelPolicy(await loadRegSettings(env, con), con), now) : null;
@@ -250,51 +354,91 @@ export async function regUpdate(req: Request, env: Env, con: ConRow, id: string)
         warnings.push(...await capacityWarnings(env, con, [reg.id]));
       }
     }
+    if (b.billing !== undefined) stmts.push(env.DB.prepare('UPDATE registrations SET billing = ?, updated_ms = ? WHERE id = ?').bind(cleanBilling(b.billing) ?? '', now, reg.id));
     if (b.orgaNote !== undefined) stmts.push(env.DB.prepare('UPDATE registrations SET orga_note = ? WHERE id = ?').bind(multiline(b.orgaNote, 2000), reg.id));
-    if (b.helper !== undefined) { const c = await helperChange(env, con, reg, await langOf(req, env), () => !!b.helper); stmts.push(...c.stmts); warnings.push(...c.warnings); } // alle Personen auf einmal; einzeln: personHelper
-    else if (b.amountOverride !== undefined) stmts.push(env.DB.prepare('UPDATE registrations SET amount_override = ? WHERE id = ?').bind(b.amountOverride === null || b.amountOverride === '' ? null : cents(b.amountOverride, 'Betrag'), reg.id));
+    if (b.helper !== undefined) { const c = await helperChange(env, con, reg, await langOf(req, env), () => !!b.helper); stmts.push(...c.stmts); warnings.push(...c.warnings); cur.amount = c.after; cur.amount_override = null; } // alle Personen auf einmal; einzeln: personHelper
+    else if (b.amountOverride !== undefined) {
+      const before = reg.amount_override ?? reg.amount, after = b.amountOverride === null || b.amountOverride === '' ? reg.amount : centsSum(b.amountOverride, 'Betrag'), inv = before !== after ? await invoiceOf(env, con, reg.id) : undefined;
+      if (inv) warnings.push(tf('Es gibt schon die Rechnung {*} mit dem alten Betrag. Bitte stornieren und neu ausstellen.', lang, inv));
+      const own = b.amountOverride === null || b.amountOverride === '' ? null : after;
+      stmts.push(env.DB.prepare('UPDATE registrations SET amount_override = ? WHERE id = ?').bind(own, reg.id));
+      if (reg.paid_ms && before !== after) stmts.push(...await taxHold(env, con, { reg: { id: reg.id, amount: reg.amount, amount_override: own, waived: reg.waived || 0, agreed: reg.agreed ?? null,
+        persons: (await env.DB.prepare('SELECT * FROM registrants WHERE registration_id = ? ORDER BY sort').bind(reg.id).all<PersonRow>()).results.map(toIn) } }));
+      cur.amount_override = after;
+    }
     // „Eingegangen am“: Tag dieser einen Zahlung. paid_ms bleibt der Tag der ersten.
     const received = b.paid === true && b.paidOn !== undefined && b.paidOn !== '' ? receivedMs(b.paidOn, con.time_zone, now) : null;
-    const details = JSON.stringify({ method: multiline(b.paymentMethod, 60), reference: multiline(b.paymentRef, 120), ...(received ? { received } : {}) });
+    // Weniger als bisher ist eine Berichtigung, kein Eingang: Ein mitgeschickter Tag gehört dann zu keiner Zahlung
+    const lower = received !== null && !!cur.paid_ms && b.paidAmount !== undefined && b.paidAmount !== null && b.paidAmount !== '' && centsSum(b.paidAmount, 'Bezahlter Betrag') < paidSoFar(cur);
+    const details = JSON.stringify({ method: multiline(b.paymentMethod, 60), reference: multiline(b.paymentRef, 120), ...(received && !lower ? { received } : {}) });
     if (b.paid !== undefined || b.refunded !== undefined)
       stmts.push(env.DB.prepare('UPDATE registrations SET booking_details=? WHERE id=?').bind(details,reg.id));
     // Eine vermerkte Rückzahlung bleibt nur stehen, solange mindestens so viel eingegangen ist – sonst zöge Gewinn & Verlust Geld ab, das nie da war
-    const backStays = !!reg.refund_ms && b.refunded === undefined && !(b.status !== undefined && b.status !== reg.status); // wieder zugesagt: oben schon abgeschlossen
+    const backStays = !!cur.refund_ms && b.refunded === undefined; // wieder zugesagt: oben schon abgeschlossen
     if (b.paid !== undefined) {
       if (!b.paid && backStays) fail(409, 'Hier ist eine Rückzahlung vermerkt. Bitte zuerst bei „Zurückgezahlt“ den Haken wegnehmen, dann bei „Bezahlt“.');
-      const amt = b.paidAmount === undefined || b.paidAmount === null || b.paidAmount === '' ? null : cents(b.paidAmount, 'Bezahlter Betrag');
-      if (received && reg.paid_ms && (amt === null || amt === paidSoFar(reg))) { // nur das Datum berichtigen: geht bei genau einer Zahlung
-        const { results } = await env.DB.prepare('SELECT registration_id, paid, paid_ms, recorded_ms, details FROM payment_events WHERE registration_id = ? ORDER BY seq').bind(reg.id).all<EventRow>();
-        if (paymentParts(paidSoFar(reg), reg.paid_ms, results).length > 1) fail(409, 'Hier gab es mehrere Zahlungen. Welches Datum soll sich ändern? Bitte schalte „Bezahlt“ aus und erfasse die Zahlungen einzeln neu.');
+      const amt = b.paidAmount === undefined || b.paidAmount === null || b.paidAmount === '' ? null : centsSum(b.paidAmount, 'Bezahlter Betrag');
+      const sofar = paidSoFar(cur), due = cur.amount_override ?? cur.amount;
+      if (b.paid && amt === 0 && due > 0) fail(400, 'Bitte trag ein, wie viel eingegangen ist. Ist noch nichts da, lass „Bezahlt“ aus.');
+      if (received && cur.paid_ms && (amt === null || amt === sofar)) { // nur das Datum berichtigen: geht bei genau einer Zahlung
+        if (paymentParts(sofar, cur.paid_ms, await eventsOf(env, reg.id)).length > 1) fail(409, 'Hier gab es mehrere Zahlungen. Welches Datum soll sich ändern? Bitte schalte „Bezahlt“ aus und erfasse die Zahlungen einzeln neu.');
       }
-      const next = amt ?? (b.settle === true ? reg.amount_override ?? reg.amount : reg.paid_ms ? paidSoFar(reg) : null);
-      if (b.paid && backStays && reg.refund_amount != null && next !== null && next < reg.refund_amount) fail(400, 'Zurückgezahlt sind schon ' + euro(reg.refund_amount) + '. Weniger kann nicht eingegangen sein. Bitte berichtige zuerst die Rückzahlung.');
       // Ohne genannten Betrag: der schon gespeicherte, sonst der jetzige Betrag („settle“ = Nachzahlung erhalten: jetziger Betrag)
-      stmts.push(b.paid ? env.DB.prepare('UPDATE registrations SET paid_ms = ?, paid_amount = COALESCE(?, ' + (b.settle === true ? '' : 'paid_amount, ') + 'amount_override, amount) WHERE id = ?').bind(!reg.paid_ms ? received ?? now : received === null ? reg.paid_ms : amt === null || amt === paidSoFar(reg) ? received : Math.min(reg.paid_ms, received), amt, reg.id)
-        : env.DB.prepare('UPDATE registrations SET paid_ms = NULL, paid_amount = NULL WHERE id = ?').bind(reg.id));
+      const next = amt ?? (b.settle === true || !cur.paid_ms ? due : sofar);
+      if (b.paid && backStays && cur.refund_amount != null && next < cur.refund_amount) fail(400, 'Zurückgezahlt sind schon ' + euro(cur.refund_amount) + '. Weniger kann nicht eingegangen sein. Bitte berichtige zuerst die Rückzahlung.');
+      // Weniger als bisher: Der Tag einer weggefallenen Zahlung darf nicht stehen bleiben, sonst verschöbe er später die übrigen
+      const less = b.paid && cur.paid_ms && next < sofar ? firstDay(paymentParts(sofar, cur.paid_ms, await eventsOf(env, reg.id)), next) : null;
+      const paidMs = !b.paid ? null : !cur.paid_ms ? received ?? now : less ?? (received === null ? cur.paid_ms : amt === null || amt === sofar ? received : Math.min(cur.paid_ms, received));
+      stmts.push(env.DB.prepare('UPDATE registrations SET paid_ms = ?, paid_amount = ? WHERE id = ?').bind(paidMs, b.paid ? next : null, reg.id));
+      // Rechnungen, die schon Zahlungen nennen: Passen Betrag und Tage nach dieser Buchung noch?
+      const events = [...await eventsOf(env, reg.id), { registration_id: reg.id, paid: b.paid ? next : 0, paid_ms: paidMs, recorded_ms: now, details }];
+      for (const no of await staleInvoices(env, con, reg.id, paidMs ? paymentParts(next, paidMs, events) : []))
+        warnings.push(tf(OTHER_MONEY, lang, no));
+      cur.paid_ms = paidMs; cur.paid_amount = b.paid ? next : null;
       if (!b.paid) stmts.push(env.DB.prepare('DELETE FROM bank_bookings WHERE registration_id = ?').bind(reg.id)); // Zeilen aus dem Kontoauszug sind wieder frei
     }
     // Zu viel gezahlt, der Platz bleibt: Der zurücküberwiesene Teil wird als eigener Vorgang abgeschlossen (Eingang und Rückzahlung),
     // bei der Anmeldung bleibt stehen, was wirklich da ist. Genommen wird von der letzten Zahlung – wie bei jeder Korrektur nach unten (paymentParts).
     if (b.overRefund !== undefined) {
-      const paid = paidSoFar(reg), over = reg.paid_ms ? paid - (reg.amount_override ?? reg.amount) : 0, back = cents(b.overRefund, 'Zurückgezahlter Betrag');
+      const paid = paidSoFar(cur), over = cur.paid_ms ? paid - (cur.amount_override ?? cur.amount) : 0, back = centsSum(b.overRefund, 'Zurückgezahlter Betrag');
       if (reg.status !== 'confirmed' || b.status !== undefined || b.paid !== undefined || over <= 0) fail(409, 'Hier wurde nichts zu viel gezahlt.');
       if (back <= 0 || back > over) fail(400, 'Zurückgezahlt werden kann höchstens, was zu viel gezahlt wurde: ' + euro(over) + '.');
       const sent = b.refundedOn !== undefined && b.refundedOn !== '' ? receivedMs(b.refundedOn, con.time_zone, now) : now;
-      const { results } = await env.DB.prepare('SELECT registration_id, paid, paid_ms, recorded_ms, details FROM payment_events WHERE registration_id = ? ORDER BY seq').bind(reg.id).all<EventRow>();
-      const tax = await taxSplitOf(env, con, reg.id), parts = paymentParts(paid, reg.paid_ms!, results);
-      for (let rest = back, i = parts.length - 1; rest > 0; i--) { const take = Math.min(rest, parts[i].amount); rest -= take; stmts.push(...await returnedStmts(env, con, reg, take, parts[i].ms, sent, now, tax)); }
-      stmts.push(env.DB.prepare('UPDATE registrations SET paid_ms = ?, paid_amount = ?, updated_ms = ? WHERE id = ?').bind(paid > back ? reg.paid_ms : null, paid - back || null, now, reg.id));
+      const parts = paymentParts(paid, cur.paid_ms!, await eventsOf(env, reg.id));
+      for (let rest = back, i = parts.length - 1; rest > 0; rest -= parts[i--].amount) notBefore(con, sent, [parts[i]], 0);
+      stmts.push(...await takeBack(env, con, reg, back, parts, sent, now));
+      stmts.push(env.DB.prepare('UPDATE registrations SET booking_details = ? WHERE id = ?').bind(JSON.stringify({ back: sent }), reg.id), // der Verlauf sagt, warum es weniger wird
+        env.DB.prepare('UPDATE registrations SET paid_ms = ?, paid_amount = ?, updated_ms = ? WHERE id = ?').bind(firstDay(parts, paid - back), paid - back || null, now, reg.id),
+        env.DB.prepare('UPDATE registrations SET booking_details = NULL WHERE id = ?').bind(reg.id));
+      cur.paid_ms = firstDay(parts, paid - back); cur.paid_amount = paid - back || null;
+    }
+    // Rückzahlung war doppelt oder falsch eingetragen: aufheben statt mit einem erfundenen Eingang ausgleichen
+    if (b.undoRefund !== undefined) {
+      if (!who.admin) fail(403, 'Eine vermerkte Rückzahlung berichtigen nur Admins.');
+      if (b.status !== undefined || b.paid !== undefined || b.refunded !== undefined || b.overRefund !== undefined) fail(400, 'Bitte berichtige die Rückzahlung einzeln.');
+      if (cur.refund_ms) fail(409, 'Hier ist noch eine andere Rückzahlung vermerkt. Bitte nimm zuerst bei „Zurückgezahlt“ den Haken weg.');
+      const old = paidSoFar(cur), parts = cur.paid_ms ? paymentParts(old, cur.paid_ms, await eventsOf(env, reg.id)) : [];
+      const u = await undoRefund(env, con, reg, b.undoRefund, b.taxOk === true, old, cur.paid_ms);
+      stmts.push(...u.stmts); cur.paid_ms = u.ms; cur.paid_amount = u.paid;
+      for (const no of await staleInvoices(env, con, reg.id, [...parts, ...u.parts])) warnings.push(tf(OTHER_MONEY, lang, no));
     }
     // Rückzahlung nach Stornierung vermerken (überweisen muss die Orga selbst)
     if (b.refunded !== undefined) {
       if (b.refunded && (b.status ?? reg.status) !== 'cancelled') fail(400, 'Eine Rückzahlung gibt es nur bei stornierten Anmeldungen.');
-      if (b.refunded && !reg.paid_ms && b.paid !== true) fail(400, 'Hier ist keine Zahlung vermerkt, es gibt nichts zurückzuzahlen.');
-      const amt = b.refundAmount === undefined || b.refundAmount === null || b.refundAmount === '' ? null : cents(b.refundAmount, 'Zurückgezahlter Betrag');
-      if (b.refunded && reg.paid_ms && amt !== null && amt > paidSoFar(reg)) fail(400, 'Zurückgezahlt werden kann höchstens, was eingegangen ist: ' + euro(paidSoFar(reg)) + '.');
+      if (b.refunded && !cur.paid_ms) fail(400, 'Hier ist keine Zahlung vermerkt, es gibt nichts zurückzuzahlen.');
+      const amt = b.refundAmount === undefined || b.refundAmount === null || b.refundAmount === '' ? null : centsSum(b.refundAmount, 'Zurückgezahlter Betrag');
+      if (b.refunded && amt === 0) fail(400, 'Eine Rückzahlung über 0 gibt es nicht. Behältst du den Beitrag, lass den Haken bei „Zurückgezahlt“ weg.');
+      if (b.refunded && (amt ?? 0) > paidSoFar(cur)) fail(400, 'Zurückgezahlt werden kann höchstens, was eingegangen ist: ' + euro(paidSoFar(cur)) + '.');
       const sent = b.refunded && b.refundedOn !== undefined && b.refundedOn !== '' ? receivedMs(b.refundedOn, con.time_zone, now) : null; // „Überwiesen am“
-      stmts.push(b.refunded ? env.DB.prepare('UPDATE registrations SET refund_ms = ?, refund_amount = ?, updated_ms = ? WHERE id = ?').bind(sent ?? reg.refund_ms ?? now, amt, now, reg.id)
+      stmts.push(b.refunded ? env.DB.prepare('UPDATE registrations SET refund_ms = ?, refund_amount = ?, updated_ms = ? WHERE id = ?').bind(sent ?? cur.refund_ms ?? now, amt, now, reg.id)
         : env.DB.prepare('UPDATE registrations SET refund_ms = NULL, refund_amount = NULL, updated_ms = ? WHERE id = ?').bind(now, reg.id));
+      cur.refund_ms = b.refunded ? sent ?? cur.refund_ms ?? now : null; cur.refund_amount = b.refunded ? amt : null;
+    }
+    // Geld kann erst zurück, wenn es da war: auch dann prüfen, wenn sich nur der Tag der Zahlung verschiebt. Ein Datum von früher, das niemand anfasst, bleibt.
+    if (cur.refund_ms && cur.paid_ms && (b.refunded || b.paid === true)) {
+      const events = await eventsOf(env, reg.id), paid = paidSoFar(cur);
+      if (b.paid === true) events.push({ registration_id: reg.id, paid, paid_ms: cur.paid_ms, recorded_ms: now, details }); // diese Zahlung steht noch nicht im Verlauf
+      notBefore(con, cur.refund_ms, paymentParts(paid, cur.paid_ms, events), cur.refund_amount ?? paid);
     }
     if (b.paid !== undefined || b.refunded !== undefined)
       stmts.push(env.DB.prepare('UPDATE registrations SET booking_details=NULL WHERE id=?').bind(reg.id));
@@ -312,7 +456,8 @@ export async function regUpdate(req: Request, env: Env, con: ConRow, id: string)
   // automatische Rechnung (je Con einstellbar): nach Zusage bzw. Zahlungseingang – nur mit Rechnungsadresse, im Hintergrund
   if (b.status === 'confirmed' && reg.status !== 'confirmed') await fireAuto(env, con, reg.id, 'confirm', new URL(req.url).origin);
   if (b.paid === true && (!reg.paid_ms || openAmount(reg) > 0)) await fireAuto(env, con, reg.id, 'paid', new URL(req.url).origin);
-  return json({ ok: true, warnings, mailed });
+  // Eigene Änderung des Betrags: neuer Stand, damit ein Klick auf „Bezahlt“ gleich danach nicht an ihr scheitert
+  return json({ ok: true, warnings, mailed, ...(b.amountOverride !== undefined ? { moneySeen: moneyState(await regRow(env, con, reg.id)) } : {}) });
 }
 
 /** Spam oder Testeintrag löschen: liegt noch 30 Tage im Papierkorb. */
@@ -766,7 +911,7 @@ export async function personMeal(req: Request, env: Env, con: ConRow, id: string
   if (!meal) return fail(404, 'Diese Mahlzeit gibt es nicht (mehr).');
   const a = JSON.parse(p.meal_answers || '{}') as Record<string, boolean>;
   if (b.value === true || b.value === false) a[slot] = b.value; else delete a[slot];
-  const update = env.DB.prepare('UPDATE registrants SET meal_answers = ? WHERE id = ?').bind(JSON.stringify(a), p.id);
+  const update = env.DB.prepare('UPDATE registrants SET meal_answers = ?, meal_answers_at = ? WHERE id = ?').bind(JSON.stringify(a), stampAnswers(a, p), p.id);
   if (b.value === true) await update.run();
   else await env.DB.batch([update, env.DB.prepare('DELETE FROM cook_entries WHERE con_id = ? AND who = ? AND day = ? AND meal = ?')
     .bind(con.id, 'r:' + p.id, meal.day, meal.meal), bump(env, con.id)]);
@@ -828,7 +973,8 @@ export async function personFacts(req: Request, env: Env, con: ConRow, id: strin
     }
     await env.DB.batch([...guard,
       env.DB.prepare('UPDATE registrants SET gender = ?, smoker = ?, tariff_id = ?, cost_kept = NULL WHERE id = ?').bind(gender, smoker, tariffId, now.id),
-      env.DB.prepare('UPDATE registrations SET amount = ?, waived = ?, updated_ms = ? WHERE id = ?').bind(total, waived, Math.max(Date.now(), reg.updated_ms + 1), reg.id)]);
+      env.DB.prepare('UPDATE registrations SET amount = ?, waived = ?, agreed = NULL, updated_ms = ? WHERE id = ?').bind(total, waived, Math.max(Date.now(), reg.updated_ms + 1), reg.id),
+      ...(reg.paid_ms ? await taxHold(env, con, { reg: { id: reg.id, amount: total, amount_override: fixed, waived, agreed: null, persons } }) : [])]);
     return { before, after, fixed: fixed !== null, warnings };
   });
   if (r.before !== r.after) note(env, 'Betrag: ' + euroL(r.before) + ' → ' + euroL(r.after));
@@ -845,35 +991,12 @@ export async function checkIn(req: Request, env: Env, con: ConRow, id: string) {
 }
 
 /* ---------- Küche: Essen je Tag und Mahlzeit ---------- */
-export const KITCHEN_MEALS = ['fruehstueck', 'mittag', 'abend'] as const;
-type KMeal = typeof KITCHEN_MEALS[number];
-/**
- * Welche Mahlzeiten eine angemeldete Person mit Essen bekommt (nur angebotene):
- *  - Tagesgast: alle Mahlzeiten seiner Tage;
- *  - Übernachtung: Abendessen am Anreisetag, an vollen Tagen alle, Frühstück am Abreisetag.
- */
-export function coveredMeals(p: { stay: string; days: string[] }, offered: (d: string, m: KMeal) => boolean): [string, KMeal][] {
-  const out: [string, KMeal][] = [];
-  if (p.stay !== 'night') { for (const d of p.days) for (const m of KITCHEN_MEALS) if (offered(d, m)) out.push([d, m]); return out; }
-  const nights = new Set(p.days), all = [...new Set([...p.days, ...p.days.map(d => datePlus(d, 1))])].sort();
-  for (const d of all) {
-    const here = nights.has(d), before = nights.has(datePlus(d, -1));
-    const ms: KMeal[] = here && before ? [...KITCHEN_MEALS] : here ? ['abend'] : before ? ['fruehstueck'] : [];
-    for (const m of ms) if (offered(d, m)) out.push([d, m]);
-  }
-  return out;
-}
-/** Einstellung „Volle Tage zählen“ (Essen › Küche). Wirkt nur, wenn die Anmeldung Essen anbietet. */
-const countsFullDays = (con: ConRow) => (settingsOf(con) as unknown as { mealCount?: string }).mealCount === 'days';
-/** Volle Tage: Wer an einem Tag da ist, bekommt jede angebotene Mahlzeit dieses Tages – auch am An- und Abreisetag. */
-export const fullDayMeals = (p: { stay: string; days: string[] }, offered: (d: string, m: KMeal) => boolean): [string, KMeal][] =>
-  [...presentDays(p)].sort().flatMap(d => KITCHEN_MEALS.filter(m => offered(d, m)).map(m => [d, m] as [string, KMeal]));
 /** Admin: genau nach An- und Abreise zählen oder in vollen Tagen. */
 export async function setKitchenCount(req: Request, env: Env, con: ConRow) {
   if (!(await requireOrga(req, env, con)).admin) fail(403, 'Wie die Küche zählt, stellt nur ein Admin ein.');
   const b = await readBody(req); if (typeof b.full !== 'boolean') fail(400, 'Bitte wählen, wie gezählt werden soll.');
   if (b.full && !(await loadRegSettings(env, con)).meals.offered) fail(409, 'Volle Tage zählen geht nur, wenn die Anmeldung Essen anbietet.');
-  await env.DB.batch([env.DB.prepare(`UPDATE cons SET settings = ${b.full ? "json_set(COALESCE(NULLIF(settings, ''), '{}'), '$.mealCount', 'days')" : "json_remove(COALESCE(NULLIF(settings, ''), '{}'), '$.mealCount')"} WHERE id = ?`).bind(con.id), bump(env, con.id)]);
+  await env.DB.batch([env.DB.prepare(`UPDATE cons SET settings = json_set(COALESCE(NULLIF(settings, ''), '{}'), '$.mealCount', ?) WHERE id = ?`).bind(b.full ? 'days' : 'exact', con.id), bump(env, con.id)]);
   return json({ ok: true, fullDays: b.full });
 }
 /** Orga: Zählung für die Küche. */
@@ -883,65 +1006,70 @@ export async function kitchen(req: Request, env: Env, con: ConRow) {
   // plain: Wortlaut mit verdeckten Namen und Kontaktdaten, für den Ausdruck ohne Namen und zur Kontrolle vor dem Weitergeben
   return json({ ...d, stampMs: Date.now(), allergies: d.allergies.map(({ words, ...a }) => ({ ...a, plain: hideNames(a.text, words, t('[verdeckt: bitte bei der Orga nachfragen]', lang), t('[Kontakt]', lang)) as string })) });
 }
-/** Zählung aus der Anmeldung (bestätigt, mit Essen) plus aktive Essensabfragen, ohne doppelt zu zählen. words: Namen der Person, um sie im Freitext zu verdecken. */
+/** Zählung aus der Anmeldung (bestätigt, mit Essen) und den Rückfragen auf der Pinnwand; jede Person zählt je Mahlzeit höchstens einmal, ihre neueste Antwort gilt. words: Namen der Person, um sie im Freitext zu verdecken. */
 export async function kitchenData(env: Env, con: ConRow, lang: Lang) {
   const [s, d] = await Promise.all([loadRegSettings(env, con), loadAll(env, con)]);
-  const plan = mealPlanOf(con), offered = (day: string, m: KMeal) => (plan[day] || []).includes(m), full = s.meals.offered && countsFullDays(con);
-  // no: hat bei der Essensfrage „Nein“ gesagt, open: noch keine Antwort (beides nur beim Zählen in vollen Tagen)
-  type Cell = { total: number; normal: number; veg: number; vegan: number; poll: number; no: number; open: number };
-  const zero: Cell = { total: 0, normal: 0, veg: 0, vegan: 0, poll: 0, no: 0, open: 0 };
-  const cells = new Map<string, Cell>(), covered = new Set<string>(), eating = new Map<string, Set<string>>(), eaters = new Set<string>();
+  const plan = mealPlanOf(con), offered = (day: string, m: KMeal) => (plan[day] || []).includes(m), mode = countMode(con), full = s.meals.offered && mode !== 'exact', byHand = s.meals.offered && mode === 'days';
+  /**
+   * total = reg − off − moved + plus. reg: isst laut Anmeldung (samt ihrer Essensfrage), off: auf der Pinnwand abgemeldet, moved: isst laut Rückfrage etwas anderes,
+   * plus: kommt nur durch die Pinnwand dazu. no: hat schon bei der Anmeldung „Nein“ gesagt, open: dort noch keine Antwort (zählt mit).
+   */
+  type Sum = { total: number; normal: number; veg: number; vegan: number };
+  type Cell = Sum & { reg: number; off: number; moved: number; plus: number; no: number; open: number };
+  const zero: Cell = { total: 0, normal: 0, veg: 0, vegan: 0, reg: 0, off: 0, moved: 0, plus: 0, no: 0, open: 0 };
+  const cells = new Map<string, Cell>(), eating = new Map<string, Set<string>>(), eaters = new Set<string>();
   const cell = (k: string) => { if (!cells.has(k)) cells.set(k, { ...zero }); return cells.get(k)!; };
-  const add = (day: string, m: string, diet: string, poll: boolean, who: string) => {
-    eaters.add(who); if (!eating.has(day + '|' + m)) eating.set(day + '|' + m, new Set()); eating.get(day + '|' + m)!.add(who);
-    const c = cell(day + '|' + m); c.total++; c[(diet === 'veg' || diet === 'vegan' ? diet : 'normal') as 'normal' | 'veg' | 'vegan']++; if (poll) c.poll++;
-  };
+  const count = (c: Sum, diet: string) => { c.total++; c[diet === 'veg' || diet === 'vegan' ? diet : 'normal']++; };
+  const add = (key: string, diet: string, who: string) => { eaters.add(who); if (!eating.has(key)) eating.set(key, new Set()); eating.get(key)!.add(who); count(cell(key), diet); };
   const status = new Map(d.regs.map(r => [r.id, r.status]));
   // Essensfrage bei der Anmeldung: welche Mahlzeiten sie betrifft und was jemand dazu gesagt hat (eine Zusage genügt)
   const sq = await signupPolls(env, con, true), slotOf = new Map(sq.flatMap(q => q.slots.map(x => [x.id, x] as const)));
   const slotMeals = (sl: { day: string; meal: string }) => sl.meal === 'ganztag' ? KITCHEN_MEALS.filter(m => offered(sl.day, m)) : [sl.meal as KMeal];
   const asked = new Set([...slotOf.values()].flatMap(sl => slotMeals(sl).map(m => sl.day + '|' + m)));
-  const said = (p: { meal_answers: string }) => {
-    const out = new Map<string, boolean>();
-    for (const [id, yes] of Object.entries(JSON.parse(p.meal_answers || '{}') as Record<string, boolean>)) { const sl = slotOf.get(id); if (sl) for (const m of slotMeals(sl)) out.set(sl.day + '|' + m, !!out.get(sl.day + '|' + m) || yes); }
+  const said = (p: { meal_answers: string; meal_answers_at?: string }) => {
+    const out = new Map<string, { yes: boolean; at: number }>(), at = JSON.parse(p.meal_answers_at || '{}') as Record<string, number>;
+    for (const [id, yes] of Object.entries(JSON.parse(p.meal_answers || '{}') as Record<string, boolean>)) {
+      const sl = slotOf.get(id); if (!sl) continue;
+      for (const m of slotMeals(sl)) { const key = sl.day + '|' + m, old = out.get(key); out.set(key, { yes: !!old?.yes || yes, at: Math.max(old?.at || 0, at[id] || 0) }); }
+    }
     return out;
   };
-  const mealsFor = (p: { stay: string; days: string }) => (full ? fullDayMeals : coveredMeals)({ stay: p.stay, days: JSON.parse(p.days || '[]') }, offered);
-  if (s.meals.offered) for (const p of d.pers) {
+  const mealsFor = (p: { stay: string; days: string }) => mealsOfStay(con, { stay: p.stay, days: JSON.parse(p.days || '[]') }, offered);
+  // Rückfragen auf der Pinnwand: Die neueste Antwort gilt, auch gegenüber der Anmeldung. Solche ohne festgelegte Art zählen wie früher: gar nicht, wenn volle Tage von Hand gewählt sind
+  const answers = await boardAnswers(env, con), choices = answers.filter(a => a.yes);
+  const board = verdicts(answers.filter(a => a.kind || !byHand), slotMeals);
+  /** Ernährungsform einer Zusage: die gewählte. Bietet die Rückfrage die Form aus der Anmeldung gar nicht an, bleibt es bei der aus der Anmeldung. */
+  const dietOf = (a: Answer, reg: string | null) => reg === null || reg === 'normal' || a.diets.split(',').includes(reg) ? a.diet : reg;
+  const regDiet = new Map<string, string>();
+  for (const p of d.pers) {
     if (status.get(p.registration_id) !== 'confirmed') continue;
-    const rule = mealRule(s, p.stay as 'day' | 'night');
-    if (!(rule === 'required' || (rule === 'optional' && p.meals))) continue;
-    const ans = full ? said(p) : null;
-    for (const [day, m] of mealsFor(p)) {
-      const key = day + '|' + m;
-      if (ans) { if (ans.get(key) === false) { cell(key).no++; continue; } if (asked.has(key) && !ans.has(key)) cell(key).open++; }
-      add(day, m, p.diet, false, p.person_id || p.id);
-      if (p.person_id) covered.add(p.person_id + '|' + key);
+    const rule = s.meals.offered ? mealRule(s, p.stay as 'day' | 'night') : 'none', eats = rule === 'required' || (rule === 'optional' && !!p.meals);
+    const own = new Set(eats ? mealsFor(p).map(([day, m]) => day + '|' + m) : []), ans = said(p), who = p.person_id || p.id, diet = s.meals.offered ? p.diet : 'normal';
+    for (const key of own) if (asked.has(key) && !ans.has(key)) cell(key).open++;
+    for (const [key, x] of ans) { if (x.yes) own.add(key); else if (own.delete(key)) cell(key).no++; }
+    const mine = p.person_id && board.get(p.person_id) || new Map<string, Verdict>();
+    for (const [key, v] of mine) if ((ans.get(key)?.at || 0) > v.a.at) mine.delete(key); // danach in der Anmeldung geändert
+    if (p.person_id) regDiet.set(p.person_id, diet);
+    for (const key of own) {
+      const v = mine.get(key); cell(key).reg++;
+      if (!v || v.how === 'in') add(key, v && v.a.kind ? dietOf(v.a, diet) : diet, who);
+      else cell(key)[v.how === 'out' ? 'off' : 'moved']++;
     }
+    for (const [key, v] of mine) if (v.how === 'in' && !own.has(key)) { cell(key).plus++; add(key, dietOf(v.a, s.meals.offered ? diet : null), who); }
   }
-  // „isst mit“ bei der Essensfrage zählt, wenn die Anmeldung diese Mahlzeit nicht schon abdeckt
-  if (slotOf.size) for (const p of d.pers) {
-    if (status.get(p.registration_id) !== 'confirmed') continue;
-    const own = new Set(s.meals.offered && (mealRule(s, p.stay as 'day' | 'night') === 'required' || (mealRule(s, p.stay as 'day' | 'night') === 'optional' && p.meals))
-      ? mealsFor(p).map(([dd, m]) => dd + '|' + m) : []);
-    for (const [id, yes] of Object.entries(JSON.parse(p.meal_answers || '{}') as Record<string, boolean>)) {
-      const sl = slotOf.get(id); if (!yes || !sl) continue;
-      for (const m of slotMeals(sl)) {
-        if (own.has(sl.day + '|' + m)) continue;
-        own.add(sl.day + '|' + m); add(sl.day, m, s.meals.offered ? p.diet : 'normal', true, p.person_id || p.id);
-        if (p.person_id) covered.add(p.person_id + '|' + sl.day + '|' + m);
-      }
-    }
+  for (const [person, mine] of board) if (!regDiet.has(person)) for (const [key, v] of mine) if (v.how === 'in') { cell(key).plus++; add(key, v.a.diet, person); }
+  // „Stattdessen“ und „zusätzlich“: eigene Zahlen je Rückfrage und Mahlzeit. Bei „stattdessen“ zählt nur, wessen neueste Antwort das ist
+  const extras = new Map<string, Sum & { who: Set<string> }>();
+  for (const a of choices) {
+    if (a.kind !== 'statt' && a.kind !== 'extra') continue;
+    if (a.kind === 'statt') { const ms = slotMeals(a); if (ms.length && !ms.some(m => board.get(a.person_id)?.get(a.day + '|' + m)?.a === a)) continue; }
+    if (!extras.has(a.slot_id)) extras.set(a.slot_id, { total: 0, normal: 0, veg: 0, vegan: 0, who: new Set() });
+    const x = extras.get(a.slot_id)!; count(x, dietOf(a, regDiet.get(a.person_id) ?? null)); x.who.add(a.person_id); eaters.add(a.person_id);
   }
-  const { results: choices } = await env.DB.prepare(
-    `SELECT s.day, s.meal, s.poll_id, c.person_id, coalesce(e.diet, 'normal') AS diet FROM meal_choices c JOIN meal_slots s ON s.id = c.slot_id
-     JOIN meal_polls m ON m.id = s.poll_id LEFT JOIN meal_entries e ON e.poll_id = s.poll_id AND e.person_id = c.person_id
-     WHERE m.con_id = ? AND m.active = 1`).bind(con.id).all<{ day: string; meal: string; poll_id: string; person_id: string; diet: string }>();
-  // Volle Tage: Essensabfragen der Pinnwand zählen nicht. Wer nur dort steht, fehlt also – das nennt die Oberfläche
-  const pollOnly = full ? new Set(choices.map(c => c.person_id).filter(w => !eaters.has(w))).size : 0;
-  if (!full) for (const c of choices) {
-    for (const m of slotMeals(c)) if (!covered.has(c.person_id + '|' + c.day + '|' + m)) add(c.day, m, c.diet, true, c.person_id);
-  }
+  const { results: extraSlots } = await env.DB.prepare(`SELECT s.id, s.day, s.meal, m.title, m.kind FROM meal_slots s JOIN meal_polls m ON m.id = s.poll_id
+     WHERE m.con_id = ? AND m.active = 1 AND m.signup = 0 AND m.kind IN ('statt', 'extra') ORDER BY m.created_ms`).bind(con.id).all<{ id: string; day: string; meal: string; title: string; kind: string }>();
+  // Volle Tage von Hand gewählt: Wer nur in einer Rückfrage ohne festgelegte Art steht, fehlt in der Zählung – das nennt die Oberfläche
+  const pollOnly = byHand ? new Set(choices.filter(c => !c.kind).map(c => c.person_id).filter(w => !eaters.has(w))).size : 0;
   // Allergien: aus bestätigten Anmeldungen und aus Hinweisen in aktiven Essensabfragen – für die Küche gut sichtbar
   const loc = dateLocale(lang), longCon = Date.parse(con.last_day) - Date.parse(con.first_day) >= 7 * 864e5,
     wd = (x: string) => new Date(x + 'T12:00:00Z').toLocaleDateString(loc, { weekday: 'short', ...(longCon ? { day: 'numeric', month: 'numeric' } as const : {}), timeZone: 'UTC' }); // über eine Woche: Wochentage kommen doppelt vor
@@ -959,7 +1087,7 @@ export async function kitchenData(env: Env, con: ConRow, lang: Lang) {
   }
   const { results: notes } = await env.DB.prepare(`SELECT p.name, e.note, e.poll_id, e.person_id FROM meal_entries e JOIN meal_polls m ON m.id = e.poll_id JOIN people p ON p.id = e.person_id
      WHERE m.con_id = ? AND m.active = 1 AND trim(e.note) != ''`).bind(con.id).all<{ name: string; note: string; poll_id: string; person_id: string }>();
-  for (const n of notes) if (!noAllergy(n.note)) allergies.push({ who: n.person_id, eats: eaters.has(n.person_id), words: n.name.split(/[\s-]+/), when: pollDays(n.person_id, n.poll_id), name: n.name, text: n.note.trim(), info: t('Hinweis aus der Essensabfrage', lang), ref: { kind: 'poll', id: n.person_id, poll: n.poll_id } });
+  for (const n of notes) if (!noAllergy(n.note)) allergies.push({ who: n.person_id, eats: eaters.has(n.person_id), words: n.name.split(/[\s-]+/), when: pollDays(n.person_id, n.poll_id), name: n.name, text: n.note.trim(), info: t('Hinweis aus einer Rückfrage zum Essen', lang), ref: { kind: 'poll', id: n.person_id, poll: n.poll_id } });
   allergies.sort((a, b) => a.name.localeCompare(b.name, 'de'));
   // Vegetarisch / vegan mit Namen (Anmeldung mit Essen und aktive Essensabfragen), damit die Küche weiß, für wen
   const diets: { who: string; name: string; diet: 'veg' | 'vegan'; info: string; when?: string }[] = [];
@@ -973,14 +1101,16 @@ export async function kitchenData(env: Env, con: ConRow, lang: Lang) {
   }
   const { results: pollDiets } = await env.DB.prepare(`SELECT DISTINCT p.id, p.name, e.diet FROM meal_entries e JOIN meal_polls m ON m.id = e.poll_id JOIN people p ON p.id = e.person_id
      WHERE m.con_id = ? AND m.active = 1 AND e.diet IN ('veg', 'vegan')`).bind(con.id).all<{ id: string; name: string; diet: 'veg' | 'vegan' }>();
-  for (const x of pollDiets) if (!dietKey.has(x.id) && (!full || eaters.has(x.id))) diets.push({ who: x.id, name: x.name, diet: x.diet, when: pollDays(x.id), info: t('aus der Essensabfrage', lang) });
+  for (const x of pollDiets) if (!dietKey.has(x.id) && eaters.has(x.id)) diets.push({ who: x.id, name: x.name, diet: x.diet, when: pollDays(x.id), info: t('aus einer Rückfrage zum Essen', lang) });
   diets.sort((a, b) => a.diet.localeCompare(b.diet) || a.name.localeCompare(b.name, 'de'));
   // special: wer mit Allergie oder vegetarisch/vegan bei genau dieser Mahlzeit mitisst (Kennungen wie in allergies/diets)
   const marked = new Set([...allergies, ...diets].map(x => x.who));
   return {
     planSet: !!(settingsOf(con) as unknown as { mealPlan?: unknown }).mealPlan, regMeals: s.meals.offered, fullDays: full, pollOnly, eaters: eaters.size, allergies, diets,
     days: range(con).days.map(x => ({ date: x.date, meals: KITCHEN_MEALS.map(m => ({ meal: m, offered: offered(x.date, m), ...(cells.get(x.date + '|' + m) || zero),
-      special: [...(eating.get(x.date + '|' + m) || [])].filter(w => marked.has(w)) })) })),
+      special: [...(eating.get(x.date + '|' + m) || [])].filter(w => marked.has(w)) })),
+      extras: extraSlots.filter(e => e.day === x.date).map(e => { const n = extras.get(e.id); return { id: e.id, title: e.title, meal: e.meal, kind: e.kind, total: n?.total || 0, normal: n?.normal || 0, veg: n?.veg || 0, vegan: n?.vegan || 0,
+        special: [...(n?.who || [])].filter(w => marked.has(w)) }; }) })),
   };
 }
 
@@ -1008,7 +1138,7 @@ export async function regCsv(req: Request, env: Env, con: ConRow) {
   const ST: Record<string, string> = { pending: 'zu entscheiden', confirmed: 'Platz zugesagt', waitlist: 'Warteliste', ghost: 'geghostet', cancelled: 'storniert' };
   const qSlots = (await signupPolls(env, con, false)).flatMap(q => q.slots.map(x => ({ id: x.id, label: q.title + ': ' + x.label })));
   const DI: Record<string, string> = { normal: '', veg: 'vegetarisch', vegan: 'vegan' };
-  const esc = (v: unknown) => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const esc = (v: unknown) => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const ways = d.pers.some(p => p.pay_way);
   const rows = [['Nummer', 'Status', 'Angemeldet am', 'Vorname', 'Nachname', 'Nickname', 'E-Mail', 'Art', 'Tage/Nächte', 'Zimmerart', 'Zimmer', 'Essen', 'Ernährung', 'Allergien',
     'Zimmerwunsch', 'Zimmeraufteilung', 'Geschlecht', 'Rauchen', ...(s.tariffs?.length || d.pers.some(p => p.tariff_id) ? ['Tarif'] : []), ...(ways ? ['Zahlungsart'] : []), ...qSlots.map(x => x.label), 'Unter 18', 'Aufsichtsperson', 'Helfer (ohne Kosten)', 'Betrag Anmeldung (' + currency() + ')', 'Bezahlt', 'Bemerkung', 'Orga-Bemerkung', 'Einladungen ok']];

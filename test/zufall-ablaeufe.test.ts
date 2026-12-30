@@ -61,7 +61,7 @@ async function run(no: number) {
     meals: { offered: true, overnight: 'optional', dayGuests: 'optional', veg: true }, prices: PRICE, tariffs: TARIFFS };
   await must(orga('orga/anmeldung/einstellungen', settings));
   for (const t of TYPES) await must(orga('orga/anmeldung/zimmerarten', t));
-  await must(orga('orga/rechnungen/einstellungen', no % 3 === 1 ? { variant: 'de', taxMode: 'rate', taxRate: 19, nightRate: 7, dayRate: 19 } : { variant: 'de', taxMode: 'none' }));
+  await must(orga('orga/rechnungen/einstellungen', no % 3 === 1 ? { variant: 'de', taxMode: 'rate', taxRate: 19, nightRate: 7, dayRate: 19 } : { variant: 'de', taxMode: 'none', basis: 'small' }));
   const first = await must(orga('orga/anmeldung/liste'));
   const conId = (await DB().prepare('SELECT id FROM cons WHERE slug = ?').bind(slug).first()).id as string;
   const types = new Map<string, Obj>(first.lodgingTypes.map((t: Obj) => [t.id, { ...TYPES.find(x => x.name === t.name)!, rooms: t.rooms }]));
@@ -69,7 +69,7 @@ async function run(no: number) {
   const tariffs = new Map<string, Obj>(first.tariffs.map((t: Obj) => [t.id, TARIFFS.find(x => x.label === t.label)!]));
   const nightDays = [day(30), day(31), day(32)], allDays = [...nightDays, day(33)];
 
-  const regs = new Map<string, Reg>(), trash = new Map<string, { reg: Reg; snap: Obj }>(), refs = new Set<number>(), invoices: string[] = [], bankKeys: string[] = [];
+  const regs = new Map<string, Reg>(), trash = new Map<string, { reg: Reg; snap: Obj }>(), refs = new Set<number>(), invoices: string[] = [];
   let list: Obj[] = [], data: Obj = first, mailNo = 0, personNo = 0, excess = { beds: 0, wait: 0 }, conNet = 0;
 
   /* ---------- Zufällige Eingaben ---------- */
@@ -158,15 +158,7 @@ async function run(no: number) {
       const r = await orga('orga/anmeldung/reg/' + x.id, { paid: true, paidAmount, settle: how === 'rest' });
       if (r.status === 200) m.paid = paidAmount ?? (how === 'rest' ? x.amount : m.paid ?? x.amount);
     }],
-    [3, 'Kontoauszug', false, async () => {
-      const x = some(r => r.status === 'confirmed'); if (!x) return;
-      const m = regs.get(x.id)!, again = bankKeys.length > 0 && chance(0.2);
-      const key = again ? pick(bankKeys) : [...Array(64)].map(() => int(16).toString(16)).join(''), cents = 1 + int(5000);
-      log[log.length - 1] += ` #${x.refNo} +${cents}`;
-      const r = await orga(`orga/anmeldung/reg/${x.id}/eingang`, { key, cents, day: day(-int(3)), paidBefore: m.paid ?? 0 });
-      if (r.status === 200) { m.paid = (m.paid ?? 0) + cents; bankKeys.push(key); }
-    }],
-    [3, 'Zahlung zurücknehmen', false, async () => {
+[3, 'Zahlung zurücknehmen', false, async () => {
       const x = some(r => !!r.paidMs); if (!x) return;
       log[log.length - 1] += ' #' + x.refNo;
       const r = await orga('orga/anmeldung/reg/' + x.id, { paid: false });

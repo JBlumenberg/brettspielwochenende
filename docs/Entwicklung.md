@@ -69,10 +69,11 @@ Danach die angezeigte Adresse öffnen und mit dem Einrichtungscode Benutzername 
 
 ### Browser-Tests
 
-`browsertests/` startet eine eigene, leere Instanz im Demo-Modus (Port 8799) und geht jede Seite auf Deutsch und Englisch durch: keine Skriptfehler, kein „null“ im Text, nichts ragt am Handy über den Rand, Eingabefelder groß genug für das iPhone. Dazu kommen die wichtigsten Abläufe: anmelden, mitspielen, Einstellungen speichern, Papierkorb, Anmelde-Link, Kontoauszug, Einnahmenüberschuss.
+`browsertests/` startet eine eigene, leere Instanz im Demo-Modus (Port 8799) und geht jede Seite auf Deutsch und Englisch durch: keine Skriptfehler, kein „null“ im Text, nichts ragt am Handy über den Rand, Eingabefelder groß genug für das iPhone. Dazu kommen die wichtigsten Abläufe: anmelden, mitspielen, Einstellungen speichern, Papierkorb, Anmelde-Link, Einnahmenüberschuss.
 
 ```bash
 npx playwright install chromium webkit          # einmalig, lädt die Browser herunter
 npm run test:browser                            # PC, iPhone hoch und quer
 PW_CHROMIUM=/usr/bin/chromium npm run test:browser -- --project=chrome-pc --project=chrome-handy   # mit vorhandenem Chromium
+PW_PORT=8811 npm run test:browser -- --shard=1/2   # eigener Port und eigene Datenbank, damit zwei Läufe nebeneinander gehen (den zweiten etwas später starten)
 ```

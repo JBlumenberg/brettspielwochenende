@@ -17,7 +17,7 @@ const EN: Record<string, string> = {
   Admin: 'Admin', Admins: 'Admins', 'Teilnehmer-Konten': 'Participant accounts', Konten: 'Accounts', 'E-Mail-Versand': 'Sending email', Protokoll: 'Log', 'Änderungshistorie': 'Change history', Rechnungen: 'Invoices', System: 'System',
   // Felder
   Aufenthalt: 'Stay', Zimmerart: 'Room type', Essen: 'Meals', 'E-Mail der Anmeldung': 'Email of the registration', 'mit Essen': 'with meals', 'ohne Essen': 'without meals', 'ohne Zimmerart': 'no room type', 'mit Essen (vegetarisch)': 'with meals (vegetarian)', 'mit Essen (vegan)': 'with meals (vegan)',
-  Status: 'Status', Bezahlt: 'Paid', 'Helfer, ohne Kosten': 'Helper, free of charge', Betrag: 'Amount', 'Orga-Bemerkung geändert': 'Organiser note changed', 'Zurückgezahlt': 'Refunded', Betreff: 'Subject', Quelle: 'Source', Tagesgrenze: 'Daily limit',
+  Status: 'Status', Bezahlt: 'Paid', 'Helfer, ohne Kosten': 'Helper, free of charge', Betrag: 'Amount', 'Rechnungsadresse geändert': 'Billing address changed', 'Orga-Bemerkung geändert': 'Organiser note changed', 'Zurückgezahlt': 'Refunded', Betreff: 'Subject', Quelle: 'Source', Tagesgrenze: 'Daily limit',
   // Anmeldung
   'Mail an': 'Email to', 'Datenauskunft (Art. 15 DSGVO) geschickt': 'Data disclosure (Art. 15 GDPR) sent', 'Datenauskunft geschickt': 'Data disclosure sent', 'Angeforderte Datenauskunft geschickt': 'Requested data disclosure sent', 'Pinnwand-Zugang geschickt': 'Board access sent', 'Pinnwand-Zugang zurückgesetzt': 'Board access reset',
   'Zimmer zugewiesen': 'room assigned', 'Pinnwand verknüpft': 'board linked', 'Angaben geändert': 'details changed', 'Essen geändert': 'meals changed', 'Helfer geändert': 'helper changed', 'Buchung geändert': 'booking changed',
@@ -26,11 +26,12 @@ const EN: Record<string, string> = {
   // Einladungen, Rundmail, Textbausteine
   'Einladungen in die Warteschlange': 'Invitations queued', 'Einladungen weiter verschickt': 'Sending of invitations continued', 'Einladungslink erzeugt': 'Invitation link created', 'Von Hand eingeladen': 'Invited manually',
   'Probemail an sich selbst': 'Test email to oneself', 'Rundmail weiter verschickt': 'Sending of newsletter continued', 'Rundmail verschickt': 'Newsletter sent',
+  'Hinweis zu Rechnungen und Steuern bestätigt': 'Notice on invoices and tax confirmed', 'Hinweis zu den Finanzfunktionen bestätigt': 'Notice on the finance features confirmed', 'Zahlung aus dem Kontoauszug übernommen': 'Payment taken from the bank statement', 'Neue Steuer gilt auch für bisherige Zahlungen ohne Rechnung': 'New tax also applies to earlier payments without an invoice', 'Bisherige Zahlungen ohne Rechnung behalten ihre Steuer': 'Earlier payments without an invoice keep their tax',
   'Textbaustein gelöscht': 'Text snippet deleted', 'Textbaustein gespeichert': 'Text snippet saved',
   // Pinnwand
   'Raumliste gespeichert': 'Room list saved', 'Tischliste gespeichert': 'Table list saved', 'Raumplan hochgeladen': 'Room plan uploaded', 'Raumplan gelöscht': 'Room plan deleted', 'Tische auf dem Raumplan platziert': 'Tables placed on the room plan', 'Raumskizze gespeichert': 'Room sketch saved',
   'Mitteilung gelöscht': 'Announcement deleted', 'Mitteilung geändert': 'Announcement changed', 'Mitteilung veröffentlicht': 'Announcement published', 'Essensplan gespeichert': 'Meal plan saved',
-  'Essensabfrage gelöscht': 'Meal poll deleted', 'Essensabfrage geändert': 'Meal poll changed', 'Essensabfrage angelegt': 'Meal poll created', 'Schnellauswahl gespeichert': 'Quick picks saved',
+  'Rückfrage zum Essen gelöscht': 'Meal question deleted', 'Rückfrage zum Essen geändert': 'Meal question changed', 'Rückfrage zum Essen angelegt': 'Meal question created', 'Mahlzeiten-Abfrage der Anmeldung geändert': 'Meal selection in the sign-up changed', 'Mahlzeiten-Abfrage der Anmeldung angelegt': 'Meal selection in the sign-up created', 'Essensfrage der Anmeldung geändert': 'Meal question in the sign-up changed', 'Essensfrage der Anmeldung angelegt': 'Meal question in the sign-up created', 'Essensabfrage gelöscht': 'Meal poll deleted', 'Essensabfrage geändert': 'Meal poll changed', 'Essensabfrage angelegt': 'Meal poll created', 'Schnellauswahl gespeichert': 'Quick picks saved',
   'Person angelegt': 'Person created', 'PIN gesetzt': 'PIN set', 'PIN entfernt': 'PIN removed', 'Con-Einstellungen gespeichert': 'Con settings saved', 'Module geändert': 'Modules changed', 'Einstellungen der Anmeldung gespeichert': 'Registration settings saved',
   // Kochen
   'Eintrag gespeichert': 'Entry saved', 'Eintrag gelöscht': 'Entry deleted', 'Rezept gespeichert': 'Recipe saved', 'Rezept gelöscht': 'Recipe deleted', 'Allergie-Angabe gelöscht': 'Allergy information deleted', 'Allergie-Angabe geändert': 'Allergy information changed',
@@ -53,7 +54,10 @@ const EN: Record<string, string> = {
 };
 /** Sätze mit Zahlen und Namen: $1, $2 … aus dem Muster, @1, @2 … übersetzt, #1{day|days} = Zahl mit Wort in Ein- oder Mehrzahl. Ältere Einträge enthalten noch „Anmeldung(en)“. */
 const RULES: [RegExp, string][] = [
+  [/^Fassung (\d+) des Hinweises, Version (\S+)$/, 'Text version $1 of the notice, app version $2'],
+  [/^Neue Steuer gilt auch für bisherige Zahlungen ohne Rechnung \(Umsatzsteuer (.*)\)$/, 'New tax also applies to earlier payments without an invoice (VAT $1)'],
   [/^Anmeldung (\S*\d{4}(?: \(.*\))?) (geändert|gelöscht|bearbeitet)$/, 'Registration $1 @2'],
+  [/^Eingang: (.*) am (\d\d\.\d\d\.\d{4})$/, 'Received: $1 on $2'],
   [/^Mail an Anmeldung(.*)$/, 'Email to registration$1'],
   [/^Anmeldung (\S*\d{4}(?: \(.*\))?)$/, 'Registration $1'],
   [/^Zusage für (\d+) Anmeldung(?:en|\(en\))?$/, 'Confirmation for #1{registration|registrations}'],

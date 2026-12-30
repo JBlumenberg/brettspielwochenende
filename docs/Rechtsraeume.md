@@ -1,8 +1,8 @@
 # Land & Recht
 
-Was die App je nach Land anders macht, worauf das beruht und was ihr selbst klären müsst. Stand: 26. Dezember 2026.
+Was die App je nach Land anders macht, worauf das beruht und was ihr selbst klären müsst. Stand: 28. Dezember 2026.
 
-> **Keine Rechtsberatung.** Diese Übersicht und alle Vorlagen der App sind unverbindliche Hilfen. Sie wurden an Gesetzestexten und Behördenseiten nachgelesen, aber nicht anwaltlich geprüft. Ob sie zu eurer Veranstaltung passen, entscheidet ihr als Veranstalter. **⚖️ heißt: Hier empfehlen wir eine Rechts- oder Steuerberatung.**
+> **Keine Rechtsberatung.** Diese Übersicht und alle Vorlagen der App sind unverbindliche Hilfen. Sie wurden an Gesetzestexten und Behördenseiten nachgelesen, aber nicht anwaltlich geprüft. Ob sie zu eurer Veranstaltung passen, entscheidet ihr als Veranstalter. **⚖️ heißt: Hier ist eine Rechts- oder Steuerberatung besonders wichtig.** Alles ohne dieses Zeichen ist genauso ungeprüft.
 
 Das Land steht unter *Einstellungen › Land & Recht*. Es gilt für die ganze Instanz und ist unabhängig von der Sprache. Ein Wechsel ändert nie eigene Texte und nie fertige Rechnungen.
 
@@ -19,6 +19,17 @@ Das Land steht unter *Einstellungen › Land & Recht*. Es gilt für die ganze In
 | Papier | A4 | A4 | A4 | A4 | Letter |
 
 „Anderes Land“ bekommt neutrale Vorlagen ohne Paragrafen, mit Lücken zum Ausfüllen. Für die USA erscheinen die englischen Texte in amerikanischer Schreibweise.
+
+## Rechtsform und Steuerstatus
+
+Unter *Einstellungen › Land & Recht* und im Einrichtungsassistenten wählt ihr nach dem Land eure Rechtsform und, wo es sie gibt, den Steuerstatus. Daraus macht die App Vorschläge. Übernommen wird nur, was ihr anhakt. Bestehende Cons mit eigenen Rechnungseinstellungen und fertige Rechnungen ändern sich nicht. ⚖️ Welche Form ihr habt und was daraus folgt, klärt ihr selbst.
+
+- Privatveranstaltung: gemeint sind Treffen unter Freunden und Familie. Rein persönliche Seiten brauchen in Deutschland meist kein Impressum ([§ 18 MStV](https://www.gesetze-bayern.de/Content/Document/MStV-18)), und die DSGVO gilt nicht für rein persönliche Tätigkeiten ([Art. 2 Abs. 2](https://eur-lex.europa.eu/eli/reg/2016/679/oj/deu)). Beides ist in der App nicht vorangehakt. ⚖️ Kann sich jeder anmelden, passt die Einordnung nicht.
+- Deutschland: Pflichtangaben nach [§ 5 DDG](https://www.gesetze-im-internet.de/ddg/__5.html). Kleinunternehmer kann sein, wer im Vorjahr höchstens 25.000 € und im laufenden Jahr höchstens 100.000 € umgesetzt hat ([§ 19 UStG](https://www.gesetze-im-internet.de/ustg_1980/__19.html)). In der GbR haften alle persönlich ([§ 721 BGB](https://www.gesetze-im-internet.de/bgb/__721.html)), im nicht eingetragenen Verein haftet, wer für ihn Verträge schließt ([§ 54 BGB](https://www.gesetze-im-internet.de/bgb/__54.html)). Gemeinnützigkeit befreit nicht von selbst von der Umsatzsteuer ([§ 4](https://www.gesetze-im-internet.de/ustg_1980/__4.html) und [§ 12 UStG](https://www.gesetze-im-internet.de/ustg_1980/__12.html)).
+- Österreich: Pflichtangaben nach [§ 5 ECG](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=20001703&Paragraf=5) und [§ 25 MedienG](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10000719&Paragraf=25). Grenze für Kleinunternehmer: 55.000 € im Jahr ([§ 6 UStG](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10004873&Paragraf=6)). Vereine nennen die ZVR-Zahl ([§ 18 VerG](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=20001917&Paragraf=18)). In der GesbR haften alle gemeinsam ([§ 1199 ABGB](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10001622&Paragraf=1199)).
+- Schweiz: Die Mehrwertsteuerpflicht beginnt meist bei 100’000 Franken Umsatz im Jahr, für gemeinnützige Institutionen und ehrenamtlich geführte Kulturvereine bei 250’000 Franken ([ESTV](https://www.estv.admin.ch/estv/de/home/mehrwertsteuer/mwst-steuerpflicht.html)).
+- Großbritannien: VAT-Registrierung ab [90.000 £](https://www.gov.uk/register-for-vat) steuerpflichtigem Umsatz in zwölf Monaten. Firmen nennen Nummer und Sitz ([SI 2015/17](https://www.legislation.gov.uk/uksi/2015/17/regulation/25)). In einer [Unincorporated Association](https://www.gov.uk/unincorporated-associations) haften die Mitglieder persönlich.
+- USA: Formen nach [IRS](https://www.irs.gov/businesses/small-businesses-self-employed/business-structures) und [SBA](https://www.sba.gov/business-guide/launch-your-business/choose-business-structure). Die Befreiung nach [501(c)(3)](https://www.irs.gov/charities-non-profits/charitable-organizations/exemption-requirements-501c3-organizations) betrifft die Einkommensteuer, die Sales Tax regelt jeder Bundesstaat.
 
 ## Anmelden und bezahlen
 
@@ -92,7 +103,7 @@ Wer das alles nicht möchte, schaltet Tisch-Chat, Direktnachrichten und Flohmark
 - Reiseleistungen (Deutschland, Österreich): Wer Unterkunft oder Essen einkauft und im eigenen Namen weiterverkauft, versteuert womöglich nur die Marge ([§ 25 UStG](https://www.gesetze-im-internet.de/ustg_1980/__25.html), in Österreich [§ 23 UStG](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10004873&Paragraf=23)). Einstellbar unter Rechnungen › „Nur die Marge (Reiseleistungen)“. ⚖️ Ob das für eure Con gilt, klärt ihr steuerlich.
   - Was die App rechnet: Preis minus Einkaufskosten, je Übernachtungsgast einzeln. Ein Verlust mindert die Marge anderer nicht. Tagesgäste und eigene Leistungen werden normal versteuert ([Anwendungserlass, Abschnitt 25.1](https://usth.bundesfinanzministerium.de/usth/2024/A-Umsatzsteuergesetz/VI-Sonderregelungen/Paragraf-25/inhalt.html), Ausgabe 2024).
   - Rechnung: Für die Reiseleistung steht keine Steuer da, dafür der Vermerk „Sonderregelung für Reisebüros“ ([§ 14a Abs. 6 UStG](https://www.gesetze-im-internet.de/ustg_1980/__14a.html)), in Österreich „Reiseleistungen/Sonderregelung“.
-  - Einkauf: Aus dem eingekauften Teil gibt es keine Vorsteuer. Geplante und tatsächliche Kosten vergleicht „Abrechnung der Marge“, auch als Tabelle in den Daten fürs Finanzamt.
+  - Einkauf: Aus dem eingekauften Teil gibt es keine Vorsteuer. Geplante und tatsächliche Kosten vergleicht „Abrechnung der Marge“, auch als Tabelle in den Daten für die Steuer.
   - Nicht abgedeckt: Unterkunft teils innerhalb, teils außerhalb der EU, einbehaltene Stornogebühren (stehen getrennt da) und die britische Regelung (TOMS).
 - Schweizer Zahlteil: eigene Seite mit Empfangsschein und QR-Code nach den [Vorgaben von SIX](https://www.six-group.com/dam/download/banking-services/standardization/qr-bill/ig-qr-bill-v2.4-en.pdf). Bitte vor dem ersten Einsatz mit eurer Bank-App probeweise einlesen.
 - Sales Tax (USA): Den Satz tragt ihr selbst ein. Er kommt auf jeden Preis obendrauf, je Person auf den Cent gerundet. ⚖️ Ob und wie viel anfällt, hängt vom Ort ab, [Beispiel New York](https://www.tax.ny.gov/pubs_and_bulls/tg_bulletins/st/admission_charges.htm).
@@ -101,10 +112,6 @@ Wer das alles nicht möchte, schaltet Tisch-Chat, Direktnachrichten und Flohmark
 - Registrierkasse (Österreich): Bei Bareinnahmen kann sie Pflicht sein. Die App ersetzt keine. ⚖️
 
 **Aufbewahren:** [§ 147 AO](https://www.gesetze-im-internet.de/ao_1977/__147.html), [§ 132 BAO](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10003940&Paragraf=132), [Art. 958f OR](https://www.fedlex.admin.ch/eli/cc/27/317_321_377/de), in Großbritannien [5](https://www.gov.uk/self-employed-records/how-long-to-keep-your-records) bis [6 Jahre](https://www.gov.uk/charge-reclaim-record-vat/keeping-vat-records), in den USA [3 bis 7 Jahre](https://www.irs.gov/businesses/small-businesses-self-employed/how-long-should-i-keep-records). Die App schlägt eine sichere Frist vor. Einnahmenüberschussrechnung und DATEV gibt es nur für Deutschland, überall sonst eine schlichte Übersicht über Einnahmen und Ausgaben.
-
-## Kontoauszug abgleichen
-
-Die App erkennt die Spalten vieler Banken selbst. Für Großbritannien und die USA kennt sie außer Bank of America und Monzo jetzt auch Barclays ([Aufbau](https://beancount.io/tools/csv-to-beancount/barclays)), Lloyds ([Aufbau](https://github.com/ggirtsou/lloyds)) und Chase ([Aufbau](https://beancount.io/tools/csv-to-beancount/chase)). Geprüft ist das mit nachgebauten Dateien, nicht mit echten Auszügen. Für Girokonten von Capital One fanden wir keine Beschreibung des Aufbaus. Gebucht wird nie etwas von selbst.
 
 ## Einladungen
 
@@ -116,6 +123,8 @@ Die App erkennt die Spalten vieler Banken selbst. Für Großbritannien und die U
 EU, Schweiz und Großbritannien kennen 14 Gruppen, die App nutzt sie überall. In den USA sind [neun](https://www.law.cornell.edu/uscode/text/21/321) kennzeichnungspflichtig. Schwere Allergien bitte immer direkt absprechen.
 
 ## Offene Punkte für die Beratung ⚖️
+
+Die Tabelle nennt die wichtigsten Fragen und ist nicht vollständig.
 
 | Land | Fragen |
 |---|---|

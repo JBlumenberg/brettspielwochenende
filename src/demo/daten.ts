@@ -1,8 +1,9 @@
 // @ts-ignore – reines JavaScript-Modul
 import { RULES_DE } from '../../public/regeln-vorlage.js';
 import { currency, symbol } from '../currency';
-import { A4, Pdf } from '../pdf';
 import type { Expense } from '../module/ausgaben/records';
+import { DEMO_RECEIPT, DEMO_RECEIPT_HASH } from './bon-bild';
+import { type DemoReceipt, type ReceiptLine, demoReceipt, demoTax } from './belege';
 import { DEMO_PLAN, DEMO_PLAN_2, DEMO_SKETCH } from './raumplan-bild';
 import type { Env } from '../env';
 import { gameKey, nameKey } from '../rules';
@@ -29,45 +30,42 @@ const TZ = 'Europe/Berlin';
 
 /** Stand der Demo-Daten – erhöhen, wenn neue Funktionen Demo-Daten bekommen: Nach einem Update setzt sich die Demo dann beim
  *  nächsten Zeitplan-Lauf (alle 20 Minuten) von selbst neu auf, statt erst in der nächsten Nacht. */
-export const DEMO_DATA_VERSION = '0.96.0';
+export const DEMO_DATA_VERSION = '0.98.13';
 
-/** Die Helfer zahlen nichts. Die Con zahlt für sie an die Herberge, die Küche und für die Anreise. */
+/** Beleg als Base64 mit Prüfsumme, wie beim Hochladen */
+async function receiptFile(r: DemoReceipt) {
+  const bytes = demoReceipt(r);
+  return { content: btoa(String.fromCharCode(...bytes)), hash: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>)), b => b.toString(16).padStart(2, '0')).join('') };
+}
+type DemoCost = Pick<Expense, 'category' | 'payee' | 'number' | 'date' | 'note' | 'amount'> & { status: 'paid' | 'open' | 'cancelled'; tax?: number; travel?: number; lines: ReceiptLine[]; kind?: DemoReceipt['kind']; photo?: boolean };
+async function addCost(add: (sql: string, ...args: unknown[]) => void, conId: string, conName: string, now: number, c: DemoCost) {
+  const id = crypto.randomUUID(), off = c.status === 'cancelled', paid = c.status === 'paid';
+  const file = c.photo ? { content: DEMO_RECEIPT, hash: DEMO_RECEIPT_HASH } : await receiptFile({ ...c, open: c.status === 'open' });
+  add(`INSERT INTO expenses (id,con_id,con_name,category,date,number,payee,note,amount,tax,travel,currency,paid_date,paid_recorded_ms,created_ms,cancelled_ms,cancel_reason,receipt,receipt_hash)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, conId, conName, c.category, c.date, c.number, c.payee, c.note, c.amount, c.tax ?? 0, c.travel ?? 0, currency(), paid ? c.date : '',
+    paid ? now : null, now, off ? now : null, off ? 'Doppelt erfasst, nur MUSTER-A-09 zählt.' : '', c.photo ? 'jpg' : 'pdf', file.hash);
+  add('INSERT INTO expense_files (expense_id,content) VALUES (?,?)', id, file.content);
+}
+/** Ausgaben der laufenden Demo-Con, jede mit Beleg. Die Helfer zahlen nichts; die Con zahlt für sie an die Herberge, die Küche und für die Anreise.
+ *  Die Demo-Con berechnet keine Umsatzsteuer (Kleinunternehmer) und zieht keine Vorsteuer ab: „davon Umsatzsteuer“ bleibt leer, auch wenn sie auf dem Beleg steht. */
 async function seedExpenses(add: (sql: string, ...args: unknown[]) => void, conId: string, today: string, now: number, team: string[]) {
-  const rows: [string, Expense['category'], string, number, string, number, 'paid'|'open'|'cancelled'][] = [
-    ['01','venue','Jugendherberge Musterstadt',78000,'Saal und Gästezimmer, ohne die separat berechneten Helferzimmer.',-14,'paid'],
-    ['02','insurance','Muster-Assekuranz',4500,'Veranstalterhaftpflicht für vier Tage.',-10,'paid'],
-    ['03','food','Musterküche',24500,'Verpflegung der Gäste ohne Helferteam.',-4,'paid'],
-    ['04','materials','Druckerei Spielstein',3750,'Namensschilder und Tischpläne.',-3,'paid'],
-    ['05','helpers','Jugendherberge Musterstadt',12000,`Helferzimmer für ${team.join(' und ')}: je drei Nächte, keine Teilnahmebeiträge.`, -2,'paid'],
-    ['06','helpers','Musterküche',4800,'Verpflegung für zwei kostenlose Helfer, separat abgerechnet.',-1,'paid'],
-    ['07','travel',team[0],3600,'Helferfahrt zum Aufbau: Bahnticket erstattet.',0,'paid'],
-    ['08','travel',team[1],2400,'Doppelt erfasste Fahrt zum Aufbau.',-1,'cancelled'],
-    ['09','travel',team[1],2400,'Helferfahrt zum Aufbau: Bus und Regionalbahn erstattet.',-1,'paid'],
-    ['10','other','Hausservice Musterstadt',6500,'Endreinigung nach der Con, Zahlung noch offen.',0,'open'],
+  const at = (n: number) => datePlus(today, n), no = (n: string) => 'MUSTER-A-' + n, paid = 'paid' as const;
+  const costs: DemoCost[] = [
+    { number: no('01'), category: 'venue', payee: 'Jugendherberge Musterstadt', amount: 78000, date: at(-14), status: paid, travel: 60000, note: 'Saal und Gästezimmer, ohne die separat berechneten Helferzimmer.', lines: [['Gästezimmer mit Bettwäsche', 60000], ['Saal für vier Tage', 18000]] },
+    { number: no('02'), category: 'insurance', payee: 'Muster-Assekuranz', amount: 4500, date: at(-10), status: paid, note: 'Veranstalterhaftpflicht für vier Tage.', lines: [['Veranstalterhaftpflicht für vier Tage', 4500]] },
+    { number: no('03'), category: 'food', payee: 'Musterküche', amount: 24500, date: at(-4), status: paid, travel: 24500, note: 'Verpflegung der Gäste ohne Helferteam.', lines: [['Speisen für die Gäste, geliefert', 24500]] },
+    { number: no('04'), category: 'materials', payee: 'Druckerei Spielstein', amount: 3750, date: at(-3), status: paid, note: 'Namensschilder und Tischpläne.', lines: [['Namensschilder', 1950], ['Tischpläne', 1800]] },
+    { number: no('05'), category: 'helpers', payee: 'Jugendherberge Musterstadt', amount: 12000, date: at(-2), status: paid, note: `Helferzimmer für ${team.join(' und ')}: je drei Nächte, keine Teilnahmebeiträge.`, lines: team.map(n => ['Zimmer für ' + n + ', drei Nächte', 12000 / team.length]) },
+    { number: no('06'), category: 'helpers', payee: 'Musterküche', amount: 4800, date: at(-1), status: paid, note: 'Verpflegung für zwei kostenlose Helfer, separat abgerechnet.', lines: [['Speisen für zwei Personen, geliefert', 4800]] },
+    { number: no('07'), category: 'travel', payee: team[0], amount: 3600, date: at(0), status: paid, kind: 'trip', note: 'Helferfahrt zum Aufbau: Bahnticket erstattet.', lines: [['Bahnticket zum Aufbau', 3600]] },
+    { number: no('08'), category: 'travel', payee: team[1], amount: 2400, date: at(-1), status: 'cancelled', kind: 'trip', note: 'Doppelt erfasste Fahrt zum Aufbau.', lines: [['Bus', 400], ['Regionalbahn', 2000]] },
+    { number: no('09'), category: 'travel', payee: team[1], amount: 2400, date: at(-1), status: paid, kind: 'trip', note: 'Helferfahrt zum Aufbau: Bus und Regionalbahn erstattet.', lines: [['Bus', 400], ['Regionalbahn', 2000]] },
+    { number: no('10'), category: 'other', payee: 'Hausservice Musterstadt', amount: 6500, date: at(0), status: 'open', note: 'Endreinigung nach der Con, Zahlung noch offen.', lines: [['Endreinigung von Saal und Küche', 6500]] },
+    // Foto vom Musterbon: Empfänger, Nummer, Datum und Summe wie auf dem Bild
+    ...(currency() === 'EUR' ? [{ number: '000123', category: 'food', payee: 'Markt Beispiel', amount: 1998, date: '2025-03-15', status: paid, photo: true, note: 'Einkauf im Supermarkt, Bon als Foto. Die Umsatzsteuer vom Bon (0,78 + 1,28 = 2,06 €) trägt nur ein, wer Vorsteuer abzieht. Die Demo-Con tut das nicht.', lines: [] } as DemoCost] : []),
+    { number: 'Bon ' + today.split('-').reverse().join('.') + ' Nr. 1', category: 'food', payee: 'Bäckerei Krümelglück', amount: 1240, date: at(0), status: paid, kind: 'till', note: 'Brötchen fürs Frühstück. Auf dem Bon steht keine Nummer, deshalb das eigene Kürzel.', lines: [['25 Brötchen', 1000], ['3 Brezeln', 240]] },
   ];
-  for (const [ref,category,payee,amount,note,offset,status] of rows) {
-    const id = crypto.randomUUID(), number = 'MUSTER-A-' + ref, date = datePlus(today,offset);
-    const paid = status === 'paid', cancelled = status === 'cancelled';
-    let content = '', hash = '';
-    if (ref === '07') {
-      const pdf = new Pdf(A4,{ title:'MUSTER – Fahrtkostenerstattung' }), p = pdf.addPage();
-      p.text(48,64,'MUSTER – Demo-Con',{size:18,bold:true});
-      p.text(48,90,'Erfundener Beleg zum Ausprobieren. Kein Zahlungsnachweis.',{size:11});
-      p.line(48,112,545,112);
-      p.text(48,146,'Fahrtkostenerstattung · '+number,{size:14,bold:true});
-      p.text(48,176,date+' · '+payee);
-      p.text(48,202,note);
-      p.text(48,236,'Erstattet: '+(amount/100).toLocaleString('de-DE',{style:'currency',currency:currency()}),{size:13,bold:true});
-      p.text(48,270,'Die Teilnahme ist kostenlos. Nur die Erstattung zählt hier als Ausgabe.');
-      const bytes = pdf.build();
-      content = btoa(String.fromCharCode(...bytes));
-      hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(bytes))),b=>b.toString(16).padStart(2,'0')).join('');
-    }
-    add(`INSERT INTO expenses (id,con_id,con_name,category,date,number,payee,note,amount,currency,paid_date,paid_recorded_ms,created_ms,cancelled_ms,cancel_reason,receipt,receipt_hash)
-      VALUES (?,?,'Demo-Con',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,conId,category,date,number,payee,note,amount,currency(),paid ? date : '',
-      paid ? now : null,now,cancelled ? now : null,cancelled ? 'Doppelt erfasst, nur MUSTER-A-09 zählt.' : '',content ? 'pdf' : '',hash);
-    if (content) add('INSERT INTO expense_files (expense_id,content) VALUES (?,?)',id,content);
-  }
+  for (const c of costs) await addCost(add, conId, 'Demo-Con', now, c);
 }
 
 export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedStatement[]> {
@@ -99,7 +97,7 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
     // Rechnungen: in der Demo eingeschaltet, alles ausdrücklich als MUSTER gekennzeichnet (Aussteller siehe unten)
     modules: { rechnung: true, ausgaben: true },
     // Die Aufteilung nach Leistung ruht ohne Umsatzsteuer; wer in der Demo „Mit Umsatzsteuer“ wählt, sieht sie gleich ausgefüllt
-    rechnung: { variant: 'de', taxMode: 'none', taxRate: 19, nightRate: 7, margin: { rate: 19, stay: 2800, meals: 900 }, split: { night: { meals: { kind: 'fixed', amount: 1500, rate: 7, drinks: 3000, drinksRate: 19 } }, day: { meals: { kind: 'fixed', amount: 1200, rate: 7, drinks: 3000, drinksRate: 19 } } }, taxNote: 'MUSTER: Hier stünde z. B. der Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“', dueDays: 14, auto: 'off',
+    rechnung: { variant: 'de', auto: 'confirm', approve: true, taxMode: 'none', taxRate: 19, nightRate: 7, margin: { rate: 19, stay: 2800, meals: 900 }, split: { night: { meals: { kind: 'fixed', amount: 1500, rate: 7, drinks: 3000, drinksRate: 19 } }, day: { meals: { kind: 'fixed', amount: 1200, rate: 7, drinks: 3000, drinksRate: 19 } } }, taxNote: 'MUSTER: Hier stünde z. B. der Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“', dueDays: 14,
       intro: 'MUSTER-Rechnung mit erfundenen Daten. Bitte nichts überweisen. Vielen Dank für Ihre Anmeldung zur Demo-Con. Wir stellen Ihnen die Teilnahme wie folgt in Rechnung:', outro: 'Das ist nur ein Muster, damit du siehst, wie eine Rechnung aussieht.' } };
   add(`INSERT INTO cons (id, slug, name, subtitle, first_day, last_day, start_time, end_time, time_zone, status, settings, created_ms, rev)
        VALUES (?, ?, 'Demo-Con', 'Zum Ausprobieren, wird jede Nacht zurückgesetzt', ?, ?, '15:00', '14:00', ?, 'active', ?, ?, ?)`,
@@ -107,8 +105,12 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   const summer = datePlus(today, 180);
   add(`INSERT INTO cons (id, slug, name, subtitle, first_day, last_day, start_time, end_time, time_zone, status, settings, created_ms, rev)
        VALUES (?, 'demo-sommer', 'Demo-Con Sommer', 'Entwurf fürs nächste Mal', ?, ?, '16:00', '14:00', ?, 'draft', '{}', ?, 1)`, C2, summer, datePlus(summer, 2), TZ, now);
+  // Die Zimmer stehen noch nicht fest: Es zählt eine eingetragene Gesamtzahl
+  add('INSERT OR REPLACE INTO reg_settings (con_id, data, updated_ms) VALUES (?, ?, ?)', C2, JSON.stringify({ ...defaultRegSettings({ slug: 'demo-sommer' }), overnight: true, nightPlaces: 40, dayGuests: true, maxDayGuests: 15 }), now);
 
   // Rechnungsaussteller der Demo (gilt für die Instanz; die Demo setzt ihn bei jedem Zurücksetzen neu): alles als MUSTER erkennbar
+  add('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'land', JSON.stringify('DE'));
+  add('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'rechtsform', JSON.stringify({ land: 'DE', form: 'ev', steuer: 'klein', gut: false, neu: { rechnung: true, datenschutz: false } }));
   add('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'rechnung_aussteller', JSON.stringify({ name: 'MUSTER – Demo-Verein e. V.', address: 'Musterweg 1\n12345 Musterstadt\nDeutschland', email: 'orga@demo-con.invalid', phone: '', website: '',
     taxNo: '00/000/00000 (Muster)', vatId: '', bank: 'Musterbank', iban: 'DE00 0000 0000 0000 0000 00', bic: 'MUSTDEXXXXX', footer: 'MUSTER – Demodaten, keine echte Rechnung', numberPrefix: 'MUSTER-{JJJJ}-' }));
 
@@ -127,9 +129,9 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
     paymentText: 'Bitte bezahle den Betrag bis eine Woche vor der Con (nur ein Beispiel, bitte nichts bezahlen, die Konten gibt es nicht).',
     payHolder: 'Demo-Verein', payIban: 'DE66 0000 0000 0000 0000 42', payBic: '',
     // Nur Adressen, die es nicht geben kann – ein PayPal.Me-Name würde zu einem echten Konto führen
-    payPaypal: true, paypalTo: 'kasse@demo-con.invalid', payWero: true, weroTo: 'kasse@demo-con.invalid', payOther: true, otherWays: [{ name: 'Bar vor Ort', info: 'Am Einlass, bitte möglichst passend.' }],
+    payPaypal: true, paypalTo: 'kasse@demo-con.invalid', payWero: true, weroTo: 'kasse@demo-con.invalid', payByCard: true, cardLink: 'https://zahlung.demo-con.invalid/karte', payOther: true, otherWays: [{ name: 'SEPA-Lastschrift', info: 'Das Mandat steht in der Zusage-Mail. Bitte unterschrieben zurückschicken.' }],
     wayDiscounts: { transfer: { kind: 'percent' as const, amount: 200 } }, // so fragt die Anmeldung nach der Zahlungsart
-    meals: { offered: true, overnight: 'included' as const, dayGuests: 'optional' as const, veg: true, vegan: true },
+    meals: { offered: true, overnight: 'included' as const, dayGuests: 'optional' as const, veg: true, vegan: true, kitchenNote: 'Wir kochen mit Fleisch, vegetarisch und vegan. Glutenfrei geht nach Absprache. Spuren von Nüssen können wir nicht ausschließen.' },
     prices: { dayGuest: 1000, dayGuestMeals: 2200, night: 0, nightMeals: 0 },
     tariffs: [{ id: 'kind', label: 'Kind 6–13 Jahre', kind: 'percent' as const, amount: 50, per: 'unit' as const, hint: '' },
       { id: 'verein', label: 'Vereinsmitglied', kind: 'fixed' as const, amount: 500, per: 'unit' as const, hint: 'Bitte die Mitgliedsnummer unten bei „Bemerkung an die Orga“ angeben' }],
@@ -155,7 +157,7 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   const LAST = ['Albers', 'Brandt', 'Conrad', 'Dietz', 'Ebert', 'Fuchs', 'Graf', 'Hoffmann', 'Jansen', 'Keller', 'Lorenz', 'Möller', 'Nowak', 'Otto', 'Peters', 'Roth', 'Sauer', 'Thiele', 'Vogt', 'Winter'];
   const WOMEN = new Set(['Anna', 'Clara', 'Eva', 'Greta', 'Ida', 'Katrin', 'Mara', 'Olga', 'Rieke', 'Tanja', 'Vera', 'Yvonne', 'Bettina', 'Doris', 'Frieda', 'Heike', 'Jana', 'Lena']);
   const NICKS = ['Würfelkönig', 'Meeple', 'Kniffel', 'Joker', 'Strategin'];
-  type P = { id: string; first: string; last: string; board: string; key: string; nick: string; stay: 'night' | 'day'; days: string[]; type: string | null; lodging: string | null; boardId?: string; tariff: string | null; helper?: boolean; roomGroup?: number };
+  type P = { id: string; first: string; last: string; board: string; key: string; nick: string; stay: 'night' | 'day'; days: string[]; type: string | null; lodging: string | null; boardId?: string; tariff: string | null; helper?: boolean; roomGroup?: number; diet?: string };
   type G = { id: string; ref: number; persons: P[]; status: string; paid: boolean; helper: boolean; email: string; amount: number; waived: number; note: string };
   const taken = new Set<string>(); let fi = 0;
   const person = (stay: P['stay'], pDays: string[], typeIdx = -1): P => {
@@ -231,7 +233,7 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
     g.persons.forEach((p, i) => add(`INSERT INTO registrants (id, registration_id, con_id, sort, first_name, last_name, nickname, email, stay, days, lodging_type_id, lodging_id, meals, diet, allergies, roommate_wish, person_id, minor, guardian, gender, smoker, tariff_id, helper, room_group)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`,
       // jede zweite Begleitperson hat eine eigene Adresse: Ihr Zugang ginge direkt dorthin
-      p.id, g.id, C, i, p.first, p.last, p.nick, i && g.ref % 2 && p.tariff !== 'kind' ? (p.first + '.' + p.last).toLowerCase().replace(/ö/g, 'oe').replace(/[^a-z.]/g, '') + '@demo.invalid' : null, p.stay, JSON.stringify(p.days), p.type, p.lodging, chance(0.15) ? 'veg' : chance(0.06) ? 'vegan' : 'normal',
+      p.id, g.id, C, i, p.first, p.last, p.nick, i && g.ref % 2 && p.tariff !== 'kind' ? (p.first + '.' + p.last).toLowerCase().replace(/ö/g, 'oe').replace(/[^a-z.]/g, '') + '@demo.invalid' : null, p.stay, JSON.stringify(p.days), p.type, p.lodging, p.diet = chance(0.15) ? 'veg' : chance(0.06) ? 'vegan' : 'normal',
       chance(0.08) ? (g.ref % 2 ? 'Erdnüsse, Laktose' : 'Erdnüsse') : '', p.boardId ?? null, p.tariff === 'kind' ? 1 : 0, p.tariff === 'kind' ? g.persons[0].first + ' ' + g.persons[0].last : '',
       p.stay === 'night' ? (WOMEN.has(p.first) ? 'w' : 'm') : '', p.stay === 'night' ? (chance(0.15) ? 'ja' : 'nein') : '', p.tariff ?? '', p.helper ? 1 : 0, p.roomGroup ?? 0));
   }
@@ -477,20 +479,35 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   DM.forEach(([a, b, topic, text], k) => { const fa = boardPeople[a], tb = boardPeople[b]; if (fa && tb) add('INSERT INTO direct_messages (id, con_id, from_id, to_id, topic, text, created_ms, read_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     id(), C, fa.boardId, tb.boardId, topic, text, now - (300 - k * 40) * 60e3, k < 2 ? now - (280 - k * 40) * 60e3 : null); });
 
-  // Essen: Frage bei der Anmeldung (Mittag am Abreisetag) mit Antworten, dazu eine Pizza-Abfrage auf der Pinnwand (gestern vorbei, morgen offen)
-  const qId = id(), qSlot = id();
+  // Essen: Abfrage bei der Anmeldung (Abendessen am Anreisetag, Mittagessen am Abreisetag) mit Antworten, dazu Rückfragen auf der Pinnwand: Pizza statt Abendessen (gestern vorbei, morgen offen), Grillen zusätzlich, „Wer ist zum Frühstück da?“
+  const qId = id(), qSlots = [[days[0], 'abend', 0.85], [days[3], 'mittag', 0.7]].map(([d, meal, share]) => ({ id: id(), day: d as string, meal: meal as string, share: share as number }));
   add('INSERT INTO meal_polls (id, con_id, title, active, open_from_ms, diets, note, created_ms, signup, edit_until_ms) VALUES (?, ?, ?, 1, 0, ?, ?, ?, 1, ?)',
-    qId, C, 'Mittag am Abreisetag', 'veg,vegan', 'Manche reisen früher ab. So wissen wir, wie viele mittags noch da sind.', now - 30 * 864e5, zonedMs(days[2], '18:00', TZ));
-  add('INSERT INTO meal_slots (id, poll_id, day, meal, deadline_ms) VALUES (?, ?, ?, ?, ?)', qSlot, qId, days[3], 'mittag', zonedMs(days[2], '18:00', TZ));
-  regs.flatMap(g => g.persons).filter(p => p.stay === 'night').forEach(p => add('UPDATE registrants SET meal_answers = ? WHERE id = ?', JSON.stringify({ [qSlot]: chance(0.7) }), p.id));
+    qId, C, 'Tag 1: Abendessen, Tag 4: Mittagessen', '', 'Manche kommen erst spät an oder reisen früher ab. So kocht die Küche nicht zu viel.', now - 30 * 864e5, zonedMs(days[2], '18:00', TZ));
+  for (const sl of qSlots) add('INSERT INTO meal_slots (id, poll_id, day, meal, deadline_ms) VALUES (?, ?, ?, ?, ?)', sl.id, qId, sl.day, sl.meal, zonedMs(days[2], '18:00', TZ));
+  regs.flatMap(g => g.persons).forEach((p, i) => {
+    // wer an dem Tag da ist, hat geantwortet; Übernachtende sind auch am Abreisetag noch da
+    const there = (d: string) => p.stay === 'night' ? p.days.includes(d) || p.days.includes(datePlus(d, -1)) : p.days.includes(d), asked = qSlots.filter(sl => there(sl.day));
+    if (asked.length) add('UPDATE registrants SET meal_answers = ? WHERE id = ?', JSON.stringify(Object.fromEntries(asked.map(sl => [sl.id, (i % 7) / 7 < sl.share]))), p.id);
+  });
   const pz = id(), pzSlots = [[days[0], zonedMs(days[0], '14:00', TZ)], [days[2], zonedMs(days[2], '12:00', TZ)]].map(([d, dl]) => ({ id: id(), day: d as string, dl: dl as number }));
-  add('INSERT INTO meal_polls (id, con_id, title, active, open_from_ms, diets, note, created_ms) VALUES (?, ?, ?, 1, 0, ?, ?, ?)',
+  add('INSERT INTO meal_polls (id, con_id, title, active, open_from_ms, diets, note, created_ms, kind) VALUES (?, ?, ?, 1, 0, ?, ?, ?, \'statt\')',
     pz, C, 'Pizza statt Abendessen', 'veg,vegan', 'Wir bestellen gemeinsam beim Italiener um die Ecke. Wer lieber Pizza möchte, trägt sich ein.', now - 2 * 864e5);
   pzSlots.forEach(sl => add('INSERT INTO meal_slots (id, poll_id, day, meal, deadline_ms) VALUES (?, ?, ?, ?, ?)', sl.id, pz, sl.day, 'abend', sl.dl));
   boardPeople.filter(() => chance(0.35)).forEach((p, k) => {
-    add('INSERT INTO meal_entries (poll_id, person_id, diet, note, updated_ms) VALUES (?, ?, ?, ?, ?)', pz, p.boardId, k % 4 === 1 ? 'veg' : 'normal', k === 2 ? 'ohne Oliven bitte' : '', now - 864e5);
-    pzSlots.filter((_, j) => j === 0 || chance(0.6)).forEach(sl => add('INSERT INTO meal_choices (slot_id, person_id, created_ms) VALUES (?, ?, ?)', sl.id, p.boardId, now - 864e5));
+    add('INSERT INTO meal_entries (poll_id, person_id, diet, note, updated_ms) VALUES (?, ?, ?, ?, ?)', pz, p.boardId, p.diet || 'normal', k === 2 ? 'ohne Oliven bitte' : '', now - 864e5);
+    pzSlots.forEach((sl, j) => add('INSERT INTO ' + (j === 0 || chance(0.6) ? 'meal_choices' : 'meal_refusals') + ' (slot_id, person_id, created_ms) VALUES (?, ?, ?)', sl.id, p.boardId, now - 864e5));
   });
+  const more = (title: string, note: string, kind: string, diets: string, d: string, meal: string, until: number, ago: number, share: number, yes: number) => {
+    const pid = id(), sid = id();
+    add('INSERT INTO meal_polls (id, con_id, title, active, open_from_ms, diets, note, created_ms, kind) VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?)', pid, C, title, diets, note, now - ago, kind);
+    add('INSERT INTO meal_slots (id, poll_id, day, meal, deadline_ms) VALUES (?, ?, ?, ?, ?)', sid, pid, d, meal, until);
+    boardPeople.filter(p => (p.stay === 'night' || p.days.includes(d)) && chance(share)).forEach(p => {
+      add('INSERT INTO meal_entries (poll_id, person_id, diet, note, updated_ms) VALUES (?, ?, ?, ?, ?)', pid, p.boardId, p.diet || 'normal', '', now - ago / 2);
+      add('INSERT INTO ' + (chance(yes) ? 'meal_choices' : 'meal_refusals') + ' (slot_id, person_id, created_ms) VALUES (?, ?, ?)', sid, p.boardId, now - ago / 2);
+    });
+  };
+  more('Grillen am Nachmittag', 'Wir werfen den Grill an, auch mit Gemüsespießen. Das Mittagessen gibt es trotzdem.', 'extra', 'veg,vegan', days[2], 'mittag', zonedMs(days[2], '11:00', TZ), 864e5, 0.5, 0.8);
+  more('Frühstück am letzten Tag', 'Manche fahren schon ganz früh. Sag kurz Bescheid, damit wir nicht zu viel einkaufen.', 'mit', 'veg,vegan', days[3], 'fruehstueck', zonedMs(days[2], '20:00', TZ), 6 * 36e5, 0.4, 0.5);
   add('INSERT INTO messages (id, con_id, text, created_ms) VALUES (?, ?, ?, ?)', id(), C, 'Willkommen zur Demo-Con! 🎲 Schau dich in Ruhe um, jede Nacht wird alles zurückgesetzt.', now - 7200e3);
   add('INSERT INTO messages (id, con_id, text, created_ms) VALUES (?, ?, ?, ?)', id(), C, 'Das Abendessen gibt es heute um 18:30 im Wintergarten.', now - 1800e3);
   // Programm der Orga: steht in Infos, „Mein Plan“ und im Kalender-Abo
@@ -543,29 +560,29 @@ export async function demoSeed(env: Env, now = Date.now()): Promise<D1PreparedSt
   // passend zur Größe der Demo-Con: langsam gewachsen
   pastCon('demo-vorjahr', 'Demo-Con (Vorjahr)', 365, 0.36);
   pastCon('demo-vor-zwei-jahren', 'Demo-Con (vor zwei Jahren)', 730, 0.3);
-  // Einnahmen und Ausgaben früherer Cons: füllen „Gewinn & Verlust“ (Kalender- und Geschäftsjahr) und „Daten fürs Finanzamt“.
+  // Einnahmen und Ausgaben früherer Cons: füllen „Gewinn & Verlust“ (Kalender- und Geschäftsjahr) und „Daten für die Steuer“.
   // Das Vorjahr endet mit einem kleinen Gewinn und einer Rückzahlung, das Jahr davor mit einem Verlust.
-  const pastMoney = (key: string, name: string, back: number, paid: number[], refund: number, costs: [Expense['category'], string, number, number, number?][]) => {
+  const pastMoney = async (key: string, name: string, back: number, paid: number[], refund: number, costs: [Expense['category'], string, number, number, string][], vat = false) => {
     const first = datePlus(today, -back), noon = (d: string) => zonedMs(d, '12:00', TZ);
     paid.forEach((amount, i) => {
       const p = regs[i % regs.length].persons[0], back2 = i === refund ? noon(datePlus(first, -9)) : null;
       add('INSERT INTO payment_records (id, con_id, con_name, ref, name, amount, paid_ms, refund_ms, refund_amount, created_ms, currency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         id(), key, name, 'DEMO-' + String(i + 1).padStart(4, '0'), p.first + ' ' + p.last, amount, noon(datePlus(first, -75 + i * 4)), back2, back2 ? amount : null, now, currency());
     });
-    costs.forEach(([category, payee, amount, offset, tax = 0], i) => {
-      const d = datePlus(first, offset);
-      add(`INSERT INTO expenses (id, con_id, con_name, category, date, number, payee, note, amount, currency, paid_date, paid_recorded_ms, created_ms, tax) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
-        id(), key, name, category, d, 'MUSTER-' + d.slice(0, 4) + '-' + String(i + 1).padStart(2, '0'), payee, amount, currency(), d, now, now, currency() === 'EUR' ? tax : 0);
-    });
+    for (const [i, [category, payee, amount, offset, what]] of costs.entries()) {
+      const date = datePlus(first, offset);
+      await addCost(add, key, name, now, { category, payee, amount, date, number: 'MUSTER-' + date.slice(0, 4) + '-' + String(i + 1).padStart(2, '0'), note: '', status: 'paid', lines: [[what, amount]],
+        kind: category === 'vat' ? 'tax' : category === 'travel' ? 'trip' : 'invoice', tax: vat ? demoTax(payee, amount) : 0 });
+    }
   };
-  pastMoney('demo-vorjahr', 'Demo-Con (Vorjahr)', 365, [16800, 8400, 17600, 9200, 8400, 16800, 5400, 18400, 8400, 9200, 16800, 8400, 17600, 5400, 9200], 8,
-    [['venue', 'Jugendherberge Musterstadt', 86000, -12], ['food', 'Musterküche', 38500, 2], ['helpers', 'Jugendherberge Musterstadt', 9600, 3], ['travel', 'Fahrtkosten Helferteam', 5200, 3], ['insurance', 'Muster-Assekuranz', 4500, -40], ['materials', 'Druckerei Spielstein', 3900, -6]]);
-  pastMoney('demo-vor-zwei-jahren', 'Demo-Con (vor zwei Jahren)', 730, [15600, 7800, 7800, 16200, 8600, 15600, 7800, 4900, 16200, 7800, 8600, 7800], -1,
-    [['venue', 'Jugendherberge Musterstadt', 82000, -10], ['food', 'Musterküche', 34200, 2], ['materials', 'Spieleladen Würfelglück', 11800, -20], ['insurance', 'Muster-Assekuranz', 4300, -38]]);
+  await pastMoney('demo-vorjahr', 'Demo-Con (Vorjahr)', 365, [16800, 8400, 17600, 9200, 8400, 16800, 5400, 18400, 8400, 9200, 16800, 8400, 17600, 5400, 9200], 8,
+    [['venue', 'Jugendherberge Musterstadt', 86000, -12, 'Saal und Gästezimmer'], ['food', 'Musterküche', 38500, 2, 'Speisen für die Gäste, geliefert'], ['helpers', 'Jugendherberge Musterstadt', 9600, 3, 'Zimmer für das Helferteam'], ['travel', 'Fahrtkosten Helferteam', 5200, 3, 'Fahrten des Helferteams'], ['insurance', 'Muster-Assekuranz', 4500, -40, 'Veranstalterhaftpflicht für vier Tage'], ['materials', 'Druckerei Spielstein', 3900, -6, 'Namensschilder und Tischpläne']]);
+  await pastMoney('demo-vor-zwei-jahren', 'Demo-Con (vor zwei Jahren)', 730, [15600, 7800, 7800, 16200, 8600, 15600, 7800, 4900, 16200, 7800, 8600, 7800], -1,
+    [['venue', 'Jugendherberge Musterstadt', 82000, -10, 'Saal und Gästezimmer'], ['food', 'Musterküche', 34200, 2, 'Speisen für die Gäste, geliefert'], ['materials', 'Spieleladen Würfelglück', 11800, -20, 'Spiele für die Spielesammlung'], ['insurance', 'Muster-Assekuranz', 4300, -38, 'Veranstalterhaftpflicht für vier Tage']]);
   // … und ein eintägiger Spieletag im letzten halben Jahr: So zeigt ein Jahr mehrere Cons nebeneinander. Er hat 19 % Umsatzsteuer
   // berechnet und Vorsteuer gezahlt – damit zeigt die Einnahmenüberschussrechnung (EÜR) auch die Steuerzeilen.
-  pastMoney('demo-spieletag', 'Demo-Spieletag', 180, [1500, 1500, 3000, 1500, 4500, 1500, 3000, 1500, 1500, 3000, 1500], -1,
-    [['venue', 'Bürgerhaus Musterstadt', 12000, -8], ['food', 'Bäckerei Musterkorn', 4600, 0, 301], ['materials', 'Druckerei Spielstein', 1450, -5, 232], ...(currency() === 'EUR' ? [['vat', 'Finanzamt Musterstadt', 3295, 40] as [Expense['category'], string, number, number]] : [])]);
+  await pastMoney('demo-spieletag', 'Demo-Spieletag', 180, [1500, 1500, 3000, 1500, 4500, 1500, 3000, 1500, 1500, 3000, 1500], -1,
+    [['venue', 'Bürgerhaus Musterstadt', 12000, -8, 'Saalmiete für einen Tag'], ['food', 'Bäckerei Musterkorn', 4600, 0, 'Brötchen und Kuchen'], ['materials', 'Druckerei Spielstein', 1450, -5, 'Aushänge und Tischpläne'], ...(currency() === 'EUR' ? [['vat', 'Finanzamt Musterstadt', 3295, 40, 'Umsatzsteuer für den Spieletag'] as [Expense['category'], string, number, number, string]] : [])], true);
 
   // Warteliste mit mehreren Personen: zum Umsortieren mit dem Griff (Anmeldungen › Warteliste)
   ([[['Paula', 'Krämer']], [['Robin', 'Stein'], ['Kim', 'Stein']], [['Levin', 'Ott']]] as [string, string][][]).forEach((ps, i) => {

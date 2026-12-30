@@ -53,10 +53,12 @@ test('Ungültige Eingabe: Meldung steht sofort am Feld, nichts wird gespeichert'
   await p.getByLabel(/^Offen ab/).first().fill('2030-02-01T10:00'); await f.fill('2030-01-01T10:00'); await expect(p.locator('body')).toContainText('Der Anmeldeschluss muss nach dem Beginn der Anmeldung liegen.'); await clean(p);
 });
 
+/** Die Demo fragt bei der Anmeldung einzelne Mahlzeiten ab: überall „Ja“. */
+const jaZuAllem = f => Object.fromEntries((f.mealQuestions || []).flatMap(q => q.slots.map(x => [x.id, true])));
 test('Papierkorb: Anmeldung löschen und zurückholen', async ({ open }) => {
   const name = id(), mail = name.toLowerCase() + '@example.org'; const T = admin();
-  const day = (await api(C + 'anmeldung')).days[0];
-  await api(C + 'anmeldung', { email: mail, inviteOk: false, payWay: 'transfer', persons: [{ firstName: 'Paula', lastName: name, stay: 'day', days: [day] }] });
+  const f = await api(C + 'anmeldung'), day = f.days[0];
+  await api(C + 'anmeldung', { email: mail, inviteOk: false, payWay: 'transfer', persons: [{ firstName: 'Paula', lastName: name, stay: 'day', days: [day], mealAnswers: jaZuAllem(f) }] });
   const reg = (await api(C + 'orga/anmeldung/liste', undefined, T)).registrations.find(r => r.email === mail);
   await api(C + 'orga/anmeldung/reg/' + reg.id + '/delete', { confirm: String(reg.refNo) }, T);
   const p = await open('admin', V + '#anmeldungen'); await p.locator('.fmore', { hasText: 'Mehr Filter' }).click(); await p.locator('.fchip', { hasText: 'Papierkorb' }).click();
@@ -73,6 +75,7 @@ test('Menüs zeigen alle Bereiche, ohne „Weniger anzeigen“', async ({ open }
 });
 
 test('„Update verfügbar“ steht für den Haupt-Admin oben auf jeder Seite und lässt sich ausblenden', async ({ open }) => {
+  test.slow(); // zehn Seitenaufrufe
   const SITES = ['/c/demo', V, '/c/demo/anmeldung', '/#/einstellungen/sprache', '/#/neu'];
   const newest = '98.' + Math.floor(Math.random() * 1e6) + '.0'; // eigene Nummer: Ausblenden gilt auf dem Testserver für alle Durchläufe
   const p = await open('admin', SITES[0], { newest }), up = p.locator('#ls-up');
@@ -129,15 +132,9 @@ test('Ersetzter Anmelde-Link: Rückfrage nennt den nächsten Schritt und führt 
   await expect(p.locator('#devicemodal')).toBeVisible(); await expect(p.locator('#acct-forgot')).toBeVisible(); await clean(p);
 });
 
-test('Kontoauszug abgleichen: Beispiel einlesen, Zahlungen eintragen', async ({ open }) => {
-  const p = await open('admin', V + '#anmeldungen'); await p.locator('#reg-bank').click();
-  const [d] = await Promise.all([p.waitForEvent('download'), p.locator('button', { hasText: 'Beispiel-Auszug' }).click()]);
-  await p.locator('input[type=file]').first().setInputFiles(await d.path()); await expect(p.locator('.bank-row, .bank-t').first()).toBeVisible(); await clean(p);
-});
-
 test('Datenauskunft: selbst anfordern, sie geht nur an die eigene Adresse', async ({ open }) => {
-  const name = id(), mail = name.toLowerCase() + '@example.org', day = (await api(C + 'anmeldung')).days[0];
-  const reg = await api(C + 'anmeldung', { email: mail, inviteOk: false, payWay: 'transfer', persons: [{ firstName: 'Dora', lastName: name, stay: 'day', days: [day] }] });
+  const name = id(), mail = name.toLowerCase() + '@example.org', f = await api(C + 'anmeldung'), day = f.days[0];
+  const reg = await api(C + 'anmeldung', { email: mail, inviteOk: false, payWay: 'transfer', persons: [{ firstName: 'Dora', lastName: name, stay: 'day', days: [day], mealAnswers: jaZuAllem(f) }] });
   const p = await open('gast', '/c/demo/anmeldung#t=' + reg.token); p.on('dialog', d => d.accept());
   await p.locator('summary', { hasText: 'Welche Daten sind über mich gespeichert?' }).click(); await clean(p);
   await p.locator('button', { hasText: 'Meine Daten anfordern' }).click(); await expect(p.locator('details.more [role=status]').first()).toContainText('Es wird keine Mail verschickt'); await clean(p);
@@ -474,7 +471,7 @@ test('Mein Plan: geöffnet zeigt er einen verlegten Programmpunkt von selbst, fe
   await p.locator('#f-plan').click(); const plan = p.locator('#plan-body'); await expect(plan).toContainText('Raum Eins');
   await put({ id: pid, room: 'Raum Zwei', from: '20:30' }); await expect(plan).toContainText('Raum Zwei', { timeout: 12000 }); await expect(plan).toContainText('20:30'); await expect(plan).not.toContainText('Raum Eins');
   await api(K + 'orga/programm/delete', { id: pid }, admin()); await expect(plan).not.toContainText('Quiz', { timeout: 12000 }); await clean(p);
-  const far = 'pw-' + id().toLowerCase(), d = n => new Date(Date.now() + n * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }); await api('cons', { name: 'Fern', slug: far, firstDay: d(90), lastDay: d(91), startTime: '10:00', endTime: '18:00' }, admin()); await api('cons/status', { slug: far, status: 'active' }, admin());
+  const far = 'pw-' + id().toLowerCase(), heute = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }), d = n => new Date(Date.parse(heute + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10); /* Kalendertage, auch über die Zeitumstellung */ await api('cons', { name: 'Fern', slug: far, firstDay: d(90), lastDay: d(91), startTime: '10:00', endTime: '18:00' }, admin()); await api('cons/status', { slug: far, status: 'active' }, admin());
   await api('c/' + far + '/orga/programm', { id: '', title: 'Quiz', day: d(90), from: '20:00', to: '22:00', room: '', note: '' }, admin()); const q = await open('admin', '/c/' + far); await expect(q.locator('#status-txt')).toContainText('Aktualisiert'); await nein(q); await q.locator('#f-plan').click(); await expect(q.locator('#pl-next')).toContainText('in 90 Tagen');
 });
 
@@ -498,7 +495,7 @@ test('„Tisch eröffnen“ passt in jeder Handybreite in den Knopf', async ({ o
 
 test('„Springe zu …“ findet deutsche und englische Wörter, egal in welcher Sprache die Seite steht', async ({ open }) => {
   const W = { aussehen: 'Farben Farbe Design Farbschema color colours branding', con: 'Adresse Uhrzeit Zeitzone address venue timezone', module: 'Funktionen features', texte: 'Datenschutz privacy', zahlung: 'IBAN Überweisung Verwendungszweck PayPal bank+transfer payment+reference', anmeldung: 'Frist Kinder Stornofrist deadline minors',
-    zimmer: 'Unterkunft Betten accommodation beds', essen: 'Tarif Preise fees discount', anmeldungen: 'Kontoabgleich Rückzahlung Papierkorb bank+statement refund participants', ankunft: 'einchecken check-in', export: 'Namensschilder badges', kueche: 'Allergien allergies', kochen: 'Einkaufsliste groceries',
+    zimmer: 'Unterkunft Betten accommodation beds', essen: 'Tarif Preise fees discount', anmeldungen: 'Teilnehmende Rückzahlung Papierkorb bank+transfer refund participants', ankunft: 'einchecken check-in', export: 'Namensschilder badges', kueche: 'Allergien allergies', kochen: 'Einkaufsliste groceries',
     raeume: 'Raumplan Karte floor+plan map', infos: 'Nachricht announcement', programm: 'Turnier program tournament', druck: 'Tischaufsteller poster', orgalinks: 'Helfer organizers volunteers', datenschutz: 'DSGVO erase', ausgaben: 'Gewinn profit', rechnung: 'Quittung receipt', spiele: 'Flohmarkt marketplace', protokoll: 'Protokoll audit', historie: 'rückgängig undo' };
   for (const lang of ['de', 'en']) {
     const p = await open('admin', V, { lang }); await expect(p.locator('#vw-jump')).toBeVisible();
@@ -601,7 +598,7 @@ test('Zahlung: eigener Bereich, Verwendungszweck mit Beispiel, Kontodaten stehen
   await p.locator('.pay-found button').click(); await expect(t).toHaveValue('Bitte überweise.\nFrist: 14 Tage.'); await expect(p.locator('.pay-found')).toBeHidden();
   // ohne Überweisung bleibt der Verwendungszweck erreichbar (PayPal und Co. brauchen ihn auch)
   await p.locator('.way[data-rule=payTransfer]').getByRole('switch').first().click(); await expect(p.locator('#pay-iban')).toHaveCount(0); await expect(p.locator('.pay-ref')).toBeVisible(); await clean(p);
-  await p.goto('/c/' + slug + '/verwaltung#texte'); await expect(p.locator('main')).toContainText('Infotext zur Con'); await expect(p.locator('main')).not.toContainText('Zahlungswege');
+  await p.goto('/c/' + slug + '/verwaltung#texte'); await p.locator('dialog.leave-pop').getByRole('button', { name: 'Ohne Speichern weiter' }).click(); await expect(p.locator('main')).toContainText('Infotext zur Con'); await expect(p.locator('main')).not.toContainText('Zahlungswege');
   await p.goto('/c/' + slug + '/verwaltung#rechtliches'); await expect(p.locator('main')).toContainText('Widerrufsrecht'); await expect(p.locator('main')).not.toContainText('Zahlungsart');
 });
 
@@ -671,7 +668,7 @@ test('Küche: Tage und Mahlzeiten stehen in einer Zeile, kein Wort zerbricht –
   }
 });
 
-test('Küche: Zahlen je Tag, volle Tage umschalten, Küchen-Link zeigt dasselbe; Essensabfragen erklären den Unterschied zur Anmeldung', async ({ open }) => {
+test('Küche: Zahlen je Tag, volle Tage umschalten, Küchen-Link zeigt dasselbe', async ({ open }) => {
   // Drei Tage; vegetarisch sind drei Personen, aber nie mehr als eine am selben Tag
   const slug = await eigene(2, { dayGuests: true, meals: { offered: true, dayGuests: 'optional', veg: true }, prices: { dayGuest: 0, dayGuestMeals: 0 }, askAllergies: true, admission: 'auto' });
   const D = [40, 41, 42].map(n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10));
@@ -681,14 +678,10 @@ test('Küche: Zahlen je Tag, volle Tage umschalten, Küchen-Link zeigt dasselbe;
   await expect(ko.locator('.ko-day')).toHaveCount(D.length); await expect(ko.locator('.ko-day').first().locator('.ko-n')).toHaveText(/^1 Person$/);
   await expect(veg).toContainText('höchstens 1 je Mahlzeit'); await expect(veg).toContainText('zusammen ' + D.length + ' verschiedene Personen'); await expect(p.locator('main')).toContainText('Das sind keine zusätzlichen Personen');
   await ko.locator('summary').first().click(); await expect(ko.locator('.ko-who').first()).toContainText('Haselnuss'); await clean(p);
-  const full = p.getByRole('radio', { name: /^Volle Tage/ }); await full.click(); await expect(full).toBeChecked(); await expect(p.locator('main')).toContainText('Gezählt in vollen Tagen'); await p.reload(); await expect(full).toBeChecked();
+  const full = p.getByRole('radio', { name: /^Volle Tage/ }), exact = p.getByRole('radio', { name: /^Genau nach An- und Abreise/ }); await expect(full).toBeChecked(); await exact.click(); await expect(exact).toBeChecked(); await expect(p.locator('main')).not.toContainText('Gezählt in vollen Tagen'); await full.click(); await expect(full).toBeChecked(); await expect(p.locator('main')).toContainText('Gezählt in vollen Tagen'); await p.reload(); await expect(full).toBeChecked();
   await expect(ko.locator('details[open]')).toHaveCount(0); await clean(p);
   const { key } = await api('c/' + slug + '/orga/kueche/links', { names: false }, admin()), q = await open('neu', '/c/' + slug + '/kueche#k=' + key); await q.locator('.ko').waitFor();
   await expect(q.locator('main')).toContainText('Gezählt in vollen Tagen'); await expect(q.locator('.diet-list')).toContainText('höchstens 1 je Mahlzeit'); await expect(q.locator('body')).not.toContainText('Vera'); await clean(q);
-  // Essensabfragen: was die Anmeldung schon fragt, steht oben; im Formular warnt es bei doppelten Mahlzeiten
-  await p.goto('/c/' + slug + '/verwaltung#essensabfragen'); await expect(p.locator('.tw-top')).toContainText('fragt schon die Anmeldung ab'); await expect(p.locator('.tw')).toHaveCount(2); await expect(p.locator('main .warn')).toContainText('in vollen Tagen'); await clean(p);
-  await p.getByRole('button', { name: 'Neue Essensabfrage' }).click(); const twice = p.locator('main .warn[role=status]'); await expect(twice).toBeHidden();
-  await p.locator('main .room-box').first().getByLabel('Abendessen').check(); await expect(twice).toContainText('fragt schon die Anmeldung ab'); await p.locator('main .room-box').first().getByLabel('Abendessen').uncheck(); await expect(twice).toBeHidden(); await clean(p);
 });
 
 test('Orga-Hinweise mit QR-Code: der Link steht danach erklärt in der Liste, Sperren warnt vor unbrauchbaren Ausdrucken', async ({ open }) => {
@@ -883,8 +876,8 @@ test('Übernachtung: Auswahl wechseln, Hinweis bei 0 Plätzen, ohne Zimmer keine
   const slug = await eigene(), p = await open('admin', '/c/' + slug + '/verwaltung#zimmer');
   await expect(p.locator('#main .warn b', { hasText: '0 Plätze mit Übernachtung' })).toBeVisible(); await clean(p);
   await p.locator('#main .seg label', { hasText: 'Jeder kümmert sich selbst darum' }).click();
-  await expect(p.getByLabel(/^Plätze pro Tag/)).toBeVisible(); await expect(p.locator('#main')).not.toContainText('Tagesgäste'); await clean(p);
-  await p.locator('#savebar button.btn-primary').click(); await expect(p.locator('#savebar')).toBeHidden();
+  await expect(p.getByLabel(/^Plätze pro Tag/)).toBeVisible(); await expect(p.locator('#main .card').first()).not.toContainText('Tagesgäste'); await clean(p); // die Hinweise oben gelten bis zum Speichern dem alten Stand
+  await p.locator('#savebar button.btn-primary').click(); await expect(p.locator('#savebar')).toBeHidden(); await expect(p.locator('#main')).not.toContainText('Tagesgäste');
   const g = await open('gast', '/c/' + slug + '/anmeldung'), name = id();
   await g.locator('[data-k=email]').fill(name.toLowerCase() + '@example.org');
   for (let n = 0; n < 7 && !await g.locator('.banner.ok').count(); n++) {

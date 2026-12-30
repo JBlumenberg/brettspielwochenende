@@ -6,7 +6,7 @@ import { touchAdmin } from './module/konten/aktiv';
 import { currency, changeCurrency } from './currency';
 import { isDemo, keepThemeForDemo } from './demo/demo-basis';
 import { rechnungPruefen } from './module/rechnung/echtheit';
-import { applyStmts, deleteTemplate, listTemplates, shiftSnapshot, templateSource } from './vorlagen';
+import { applyStmts, compareTemplates, deleteTemplate, listTemplates, shiftSnapshot, templateSource } from './vorlagen';
 import { statistik } from './statistik';
 import { captureBeforeDelete, conStats, deleteStats, listStats } from './kennzahlen';
 import pkg from '../package.json';
@@ -21,8 +21,10 @@ import { land, landChosen, postalAddress, rules, saveLand, savePostalAddress } f
 import { contactAddress, EMAIL_RE, saveContactAddress, sendContact } from './kontakt';
 import { paymentCsv, paymentDelete, paymentGroups } from './zahlungen';
 import { profitAndLoss } from './guv';
+import { consWithoutTax, loadForm, newConDefaults, saveForm } from './rechtsform';
 import { datevFile, euer, journal, saveDatev } from './euer';
-import { financeExport, financeInvoicePdf, financeOverview, financeHold, financeRetention } from './finanzamt';
+import { confirmNotice, noticeState } from './finanz-hinweis';
+import { financeCancel, financeExport, financeInvoicePdf, financeInvoices, financeOverview, financeHold, financeRetention } from './finanzamt';
 import { expenseFile, deleteExpenseArchive } from './module/ausgaben/records';
 import EN from './i18n/en.json';
 /** Prüfsumme des Wörterbuchs: neue Adresse, sobald sich eine Übersetzung ändert (Datei ist sonst ein Jahr im Browser gespeichert). */
@@ -167,6 +169,8 @@ function insertCon(env: Env, c: ReturnType<typeof conInput>, status: string, id 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(id, c.slug, c.name, c.subtitle, c.firstDay, c.lastDay, c.startTime, c.endTime, status, Date.now(), JSON.stringify({ place: c.place }), c.timeZone);
 }
+/** Rechtsform des Veranstalters und was die Vorschläge dazu wissen müssen. */
+const formView = async (env: Env) => { const [form, off, cons] = await Promise.all([loadForm(env), impressumOff(env), consWithoutTax(env)]); return { form, stand: { impressumOff: off, cons } }; };
 /** Vorgabe für neue Cons: die Zeitzone der zuletzt angelegten. */
 const lastZone = async (env: Env) => (await env.DB.prepare('SELECT time_zone FROM cons ORDER BY created_ms DESC LIMIT 1').first<string>('time_zone')) || 'Europe/Berlin';
 const isUniqueError = (e: unknown) => /UNIQUE constraint failed: cons\.slug/i.test(String((e as Error)?.message || e));
@@ -197,7 +201,13 @@ const routes: Record<string, Handler> = {
   /** Admin: Land des Veranstalters (Vorlagen, Hinweise, Rechnungen, Zahlungswege) und Postanschrift für Einladungs-Mails. */
   'GET /api/admin/land': async (req, env) => {
     await requireAdmin(req, env);
-    return json({ land: land(), chosen: landChosen(), address: await postalAddress(env) });
+    return json({ land: land(), chosen: landChosen(), address: await postalAddress(env), ...await formView(env) });
+  },
+  /** Admin: Rechtsform und Steuerstatus speichern, angehakte Vorschläge übernehmen (src/rechtsform.ts). */
+  'POST /api/admin/land/rechtsform': async (req, env) => {
+    await requireAdmin(req, env);
+    await saveForm(env, await readBody(req));
+    return json({ land: land(), ...await formView(env) });
   },
   'POST /api/admin/land': async (req, env) => {
     await requireAdmin(req, env);
@@ -268,7 +278,7 @@ const routes: Record<string, Handler> = {
   /** Admin: Impressum der Instanz lesen (Text) und speichern (leer = keins). */
   'GET /api/admin/impressum': async (req, env) => {
     await requireAdmin(req, env);
-    return json({ text: await impressumOf(env, true), off: await impressumOff(env), contact: await contactAddress(env), mail: !!(await mailCfg(env)) });
+    return json({ text: await impressumOf(env, true), off: await impressumOff(env), form: await loadForm(env), contact: await contactAddress(env), mail: !!(await mailCfg(env)) });
   },
   'POST /api/admin/impressum': async (req, env) => {
     await requireAdmin(req, env);
@@ -599,7 +609,7 @@ const routes: Record<string, Handler> = {
   'GET /api/admin/zahlungen': async (req, env) => { await requireAdmin(req, env); return paymentGroups(env); },
   'POST /api/admin/zahlungen/csv': async (req, env) => { await requireAdmin(req, env); return paymentCsv(env, (await readBody(req)).conId); },
   'POST /api/admin/zahlungen/loeschen': async (req, env) => { await requireAdmin(req, env); return paymentDelete(env, await readBody(req)); },
-  /* ---------- Daten fürs Finanzamt (auch von gelöschten Cons) ---------- */
+  /* ---------- Daten für die Steuer (auch von gelöschten Cons) ---------- */
   /* ---------- Gewinn- und Verlustrechnung über alle Cons ---------- */
   // Störungen: Meldung aus dem Browser (ohne Anmeldung), Liste und „Erledigt“ für Admins
   'POST /api/stoerung': async (req, env) => browserReport(req, env),
@@ -631,6 +641,8 @@ const routes: Record<string, Handler> = {
     return json({ ok: true, before });
   },
 
+  'GET /api/admin/finanzhinweis': async (req, env) => { await requireAdmin(req, env); return json({ notice: await noticeState(env) }); },
+  'POST /api/admin/finanzhinweis': async (req, env) => { await requireAdmin(req, env); return confirmNotice(req, env, await readBody(req)); },
   'GET /api/admin/guv': async (req, env, url) => { await requireAdmin(req, env); return profitAndLoss(env, url); },
   'GET /api/admin/euer': async (req, env, url) => { await requireAdmin(req, env); return euer(env, url); },
   'GET /api/admin/euer/buchungsliste': async (req, env, url) => { await requireAdmin(req, env); return journal(env, url, await langOf(req, env)); },
@@ -649,6 +661,8 @@ const routes: Record<string, Handler> = {
   'POST /api/admin/finanzamt': async (req, env) => { await requireAdmin(req, env); return financeExport(env, (await readBody(req)).conId); },
   'POST /api/admin/finanzamt/sperre': async (req,env) => { await requireAdmin(req,env); return financeHold(env,await readBody(req)); },
   'POST /api/admin/finanzamt/aufbewahrung': async (req, env) => { await requireAdmin(req, env); { const b = await readBody(req); return financeRetention(env, b.years, b.check === true); } },
+  'POST /api/admin/finanzamt/rechnungen': async (req, env) => { await requireAdmin(req, env); return financeInvoices(env, (await readBody(req)).conId); },
+  'POST /api/admin/finanzamt/stornieren': async (req, env) => { await requireAdmin(req, env); return financeCancel(env, (await readBody(req)).id); },
   'POST /api/admin/finanzamt/rechnung': async (req, env) => { await requireAdmin(req, env); return financeInvoicePdf(env, (await readBody(req)).id, new URL(req.url).origin); },
   'GET /api/admin/konten': async (req, env) => { await requireAdmin(req, env); return adminAccounts(env); },
   'POST /api/admin/konten/loeschfrist': async (req, env) => { await requireAdmin(req, env); return adminAccountPurge(env, (await readBody(req)).years); },
@@ -678,7 +692,9 @@ const routes: Record<string, Handler> = {
     // „Anmelden“ auf der Startseite nur, wenn die Anmeldung gerade offen ist und keine Einladung braucht
     const upcoming = results.filter(c => c.status === 'active' && modulesOf(c).anmeldung && endMsOf(c) > Date.now()), regs = await loadRegSettingsOf(env, upcoming);
     const signup = new Map(upcoming.map(c => { const s = regs.get(c.id)!, st = stateOf(s, c); return [c.id, st === 'open' && inviteOnly(s, c) ? 'invite' : st] as const; }));
-    return json({ cons: results.map(c => ({ ...publicCon(c), signup: signup.get(c.id) || null, ...(admin ? { signups: modulesOf(c).anmeldung, logoUrl: settingsOf(c).logoUrl, color: barColor(settingsOf(c).theme), place: settingsOf(c).place, archiveAtMs: archiveAtMs(c), deleteAtMs: deleteAtMs(c, months) } : {}) })),
+    // Rechnungen, die Gäste über ihren Link laden: Vor dem Archivieren sagen, dass das dann nicht mehr geht
+    const billed = new Set(admin ? (await env.DB.prepare("SELECT DISTINCT con_id FROM invoices WHERE kind = 'invoice' AND cancelled_by IS NULL").all<{ con_id: string }>()).results.map(x => x.con_id) : []);
+    return json({ cons: results.map(c => ({ ...publicCon(c), signup: signup.get(c.id) || null, ...(admin ? { invoices: billed.has(c.id), signups: modulesOf(c).anmeldung, logoUrl: settingsOf(c).logoUrl, color: barColor(settingsOf(c).theme), place: settingsOf(c).place, archiveAtMs: archiveAtMs(c), deleteAtMs: deleteAtMs(c, months) } : {}) })),
       ...(admin ? { archiveDeleteMonths: months } : {}) });
   },
 
@@ -723,6 +739,7 @@ const routes: Record<string, Handler> = {
     if (shifted && !String(b.copyFrom).startsWith('tpl:')) stmts.push(env.DB.prepare(`INSERT INTO room_plans (con_id, room_id, image, type, w, h, rev, sketch)
       SELECT ?1, rn.id, p.image, p.type, p.w, p.h, p.rev, p.sketch FROM room_plans p JOIN cons co ON co.id = p.con_id AND co.slug = ?2
       JOIN rooms ro ON ro.id = p.room_id JOIN rooms rn ON rn.con_id = ?1 AND rn.name_key = ro.name_key`).bind(id, String(b.copyFrom)));
+    stmts.push(...await newConDefaults(env, id)); // Vorgaben aus „Rechtsform und Steuern“, nur wo die Vorlage nichts mitbringt
     try { await env.DB.batch(stmts); }
     catch (e) { if (isUniqueError(e)) throw new ApiError(409, 'Das Kürzel „' + c.slug + '“ ist schon vergeben.'); throw e; }
     return json({ ok: true, con: { ...c, status } }, 201);
@@ -735,6 +752,7 @@ const routes: Record<string, Handler> = {
   'GET /api/admin/kennzahlen': async (req, env) => { await requireAdmin(req, env); return listStats(env); },
   'POST /api/admin/kennzahlen/loeschen': async (req, env) => { await requireAdmin(req, env); return deleteStats(req, env); },
   'POST /api/admin/vorlagen/loeschen': async (req, env) => { await requireAdmin(req, env); return deleteTemplate(req, env); },
+  'POST /api/admin/vorlagen/vergleich': async (req, env) => { await requireAdmin(req, env); return compareTemplates(req, env); },
 
   /** Status: Entwurf (nur Admin/Orga sehen sie), aktiv, archiviert (nur noch ansehen). */
   'POST /api/cons/status': async (req, env) => {

@@ -124,7 +124,10 @@ const regFields = (b: B) => [
   b.helper !== undefined ? 'Helfer, ohne Kosten: ' + yn(b.helper) : '',
   b.amountOverride !== undefined ? 'Betrag: ' + (b.amountOverride === null || b.amountOverride === '' ? 'berechnet' : euro(b.amountOverride)) : '',
   b.orgaNote !== undefined ? 'Orga-Bemerkung geändert' : '',
+  b.billing !== undefined ? 'Rechnungsadresse geändert' : '', // ohne die Anschrift selbst
   b.refunded !== undefined ? 'Zurückgezahlt: ' + yn(b.refunded) + (b.refunded && typeof b.refundAmount === 'number' ? ' (' + euro(b.refundAmount) + ')' : '') : '',
+  b.overRefund !== undefined ? 'Zu viel Gezahltes zurückgezahlt' + (typeof b.overRefund === 'number' ? ': ' + euro(b.overRefund) : '') : '',
+  b.undoRefund !== undefined ? 'Vermerkte Rückzahlung aufgehoben' : '',
 ].filter(Boolean).join('\n');
 
 const CON_RULES: Rule[] = [
@@ -137,18 +140,19 @@ const CON_RULES: Rule[] = [
   { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/auskunft\/senden$/, area: 'Anmeldung', target: regTarget, action: c => 'Datenauskunft geschickt: ' + (c as any).t, detail: c => c.res?.to ? 'an ' + c.res.to : '' },
   { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/zugang$/, area: 'Anmeldung', target: regTarget, action: c => 'Pinnwand-Zugang geschickt: ' + (c as any).t },
   { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/buchung$/, area: 'Anmeldung', target: regTarget, action: c => (c as any).t + ' bearbeitet' },
-  { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})\/eingang$/, area: 'Anmeldung', target: regTarget, action: c => (c as any).t + ': Zahlung aus dem Kontoauszug übernommen', detail: c => 'Eingang: ' + euro(c.b.cents) + ' am ' + String(c.b.day).split('-').reverse().join('.') },
   { re: /^orga\/anmeldung\/reg\/([0-9a-f-]{36})$/, area: 'Anmeldung', target: regTarget, action: c => (c as any).t + ' geändert', detail: c => regFields(c.b) },
   { re: /^orga\/anmeldung\/person\/([0-9a-f-]{36})\/zugang-zuruecksetzen$/, area: 'Anmeldung', target: regPersonTarget, action: c => 'Pinnwand-Zugang zurückgesetzt: ' + (c as any).t },
   { re: /^orga\/anmeldung\/person\/([0-9a-f-]{36})\/(zimmer|checkin|pinnwand|angaben|essen|helfer)$/, area: 'Anmeldung', target: regPersonTarget,
     action: c => (c as any).t + ': ' + ({ zimmer: 'Zimmer zugewiesen', checkin: 'Ankunft', pinnwand: 'Pinnwand verknüpft', angaben: 'Angaben geändert', essen: 'Essen geändert', helfer: 'Helfer geändert' } as Record<string, string>)[c.m[2]] },
   // Rechnungen (Einzelheiten mit Nummer kommen aus rechnung.ts)
   { re: /^orga\/rechnungen\/(aussteller|einstellungen)$/, area: 'Rechnungen', action: c => c.m[1] === 'aussteller' ? 'Rechnungsaussteller geändert' : 'Rechnungs-Einstellungen geändert' },
+  { re: /^orga\/rechnungen\/hinweis$/, area: 'Rechnungen', action: 'Hinweis zu den Finanzfunktionen bestätigt' },
   { re: /^orga\/rechnungen\/erstellen$/, area: 'Rechnungen', action: 'Rechnung erstellt' },
   { re: /^orga\/rechnungen\/[0-9a-f-]{36}\/(stornieren|senden)$/, area: 'Rechnungen', action: c => c.m[1] === 'senden' ? 'Rechnung per Mail verschickt' : 'Rechnung storniert' },
   { re: /^orga\/anmeldung\/zimmer-zuweisen$/, area: 'Übernachtung & Zimmer', action: 'Zimmer zugeordnet (Zimmerplan)' },
   { re: /^orga\/anmeldung\/(zimmerarten|zimmer)\/([0-9a-f-]{36})\/delete$/, area: 'Übernachtung & Zimmer', action: c => (c.m[1] === 'zimmer' ? 'Zimmer' : 'Zimmerart') + ' gelöscht' },
   { re: /^orga\/anmeldung\/(zimmerarten|zimmer)(\/[0-9a-f-]{36})?$/, area: 'Übernachtung & Zimmer', action: c => (c.m[1] === 'zimmer' ? 'Zimmer' : 'Zimmerart') + (c.m[2] ? ' geändert' : ' angelegt') + (c.b.name ? ': ' + quote(c.b.name) : '') },
+  { re: /^orga\/anmeldung\/nachrechnen$/, area: 'Anmeldung', action: c => c.b.keep === true ? 'Betrag 0 festgelegt' : 'Beträge nachgerechnet' },
   { re: /^orga\/anmeldung\/zugang-alle$/, area: 'Anmeldung', action: 'Pinnwand-Zugänge an alle Bezahlten geschickt' },
   // Einladungen, Rundmail, Textbausteine
   { re: /^orga\/einladungen$/, area: 'Einladungen', action: c => 'Einladungen in die Warteschlange' + (typeof c.res?.queued === 'number' ? ': ' + c.res.queued : ''), detail: c => (c.b.from ? 'Quelle: ' + c.b.from + '\n' : '') + (c.b.subject ? 'Betreff: ' + quote(c.b.subject) : '') },
@@ -170,8 +174,8 @@ const CON_RULES: Rule[] = [
   { re: /^orga\/messages\/delete$/, area: 'Pinnwand', action: 'Mitteilung gelöscht' },
   { re: /^orga\/messages$/, area: 'Pinnwand', action: c => 'Mitteilung ' + (c.b.id ? 'geändert' : 'veröffentlicht'), detail: c => c.b.title ? quote(c.b.title) : '' },
   { re: /^orga\/meals$/, area: 'Con', action: 'Essensplan gespeichert', undo: 'con' },
-  { re: /^orga\/mealpolls\/([0-9a-f-]{36})\/delete$/, area: 'Pinnwand', action: 'Essensabfrage gelöscht' },
-  { re: /^orga\/mealpolls$/, area: 'Pinnwand', action: c => 'Essensabfrage ' + (c.b.id ? 'geändert' : 'angelegt') + (c.b.title ? ': ' + quote(c.b.title) : '') },
+  { re: /^orga\/mealpolls\/([0-9a-f-]{36})\/delete$/, area: 'Pinnwand', action: 'Rückfrage zum Essen gelöscht' },
+  { re: /^orga\/mealpolls$/, area: 'Pinnwand', action: c => (c.b.signup ? 'Mahlzeiten-Abfrage der Anmeldung ' : 'Rückfrage zum Essen ') + (c.b.id ? 'geändert' : 'angelegt') + (c.b.title ? ': ' + quote(c.b.title) : '') },
   { re: /^orga\/schnellauswahl$/, area: 'Pinnwand', action: 'Schnellauswahl gespeichert', undo: 'con' },
   { re: /^orga\/people\/create$/, area: 'Pinnwand', action: c => 'Person angelegt' + (c.b.name ? ': ' + quote(c.b.name) : '') },
   { re: /^orga\/people\/([0-9a-f-]{36})\/(pin|rename|remove-pin|delete)$/, area: 'Pinnwand', target: boardTarget,
@@ -221,6 +225,8 @@ const API_RULES: Rule[] = [
   { re: /^\/api\/admin\/github$/, area: 'Admin', action: 'GitHub-Verknüpfung (Update holen) geändert' },
   { re: /^\/api\/admin\/update-ausblenden$/, area: 'Admin', action: c => c.b.version ? 'Update-Hinweis für Version ' + c.b.version + ' ausgeblendet' : 'Update-Hinweis wieder eingeblendet' },
   { re: /^\/api\/admin\/verbrauch$/, area: 'Admin', action: c => c.b.limits ? 'Grenzen für die Verbrauchsanzeige geändert' : c.b.off === true ? 'Schlüssel für die Verbrauchsanzeige entfernt' : 'Schlüssel für die Verbrauchsanzeige hinterlegt' },
+  { re: /^\/api\/admin\/finanzhinweis$/, area: 'Rechnungen', action: 'Hinweis zu den Finanzfunktionen bestätigt' },
+  { re: /^\/api\/admin\/finanzamt\/stornieren$/, area: 'Rechnungen', action: 'Rechnung storniert' },
   { re: /^\/api\/admin\/sicherung\/monatlich$/, area: 'Admin', action: c => 'Zusätzlich je eine Sicherung pro Monat: ' + (c.b.on === true ? 'an' : 'aus') },
   { re: /^\/api\/admin\/archiv-loeschen$/, area: 'Admin', action: c => 'Archivierte Cons automatisch löschen: ' + (c.b.months ? 'nach ' + c.b.months + ' Monaten' : 'aus') },
   { re: /^\/api\/admin\/protokoll\/einstellungen$/, area: 'Protokoll', action: c => 'Protokoll aufbewahren: ' + (c.b.days ? Math.round(Number(c.b.days) / 30) + ' Monate' : '') },
@@ -266,7 +272,7 @@ async function around(req: Request, env: Env, scope: Scope, run: () => Promise<R
   if (!res.ok) return res;
   try {
     if (/json/.test(res.headers.get('content-type') || '')) { try { ctx.res = await res.clone().json() as B; } catch { /* egal */ } }
-    if (ctx.res?.need2fa) return res; // Passwort stimmte, angemeldet ist noch niemand
+    if (ctx.res?.need2fa || (ctx.res?.ok === false && (ctx.res.ask || ctx.res.years))) return res; // Passwort stimmte, angemeldet ist noch niemand; Rechnungen: nur nachgefragt, nichts geändert
     const who = actor || { kind: 'admin' as const, name: rule.open!(ctx) || 'unbekannt' };
     const action = typeof rule.action === 'string' ? rule.action : await rule.action(ctx);
     const detail = [rule.detail ? rule.detail(ctx) : '', ...env.AUDIT].filter(Boolean).join('\n');

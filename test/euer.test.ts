@@ -35,7 +35,7 @@ const rows = [E({}), E({ day: '2027-01-11', rate: 7, gross: 10700, net: 10000, t
 
 it('Aufstellung: netto, Umsatzsteuer und Überschuss', () => {
   expect(euerOf(rows)).toEqual({ income: [{ rate: 19, net: 0, tax: 0, gross: 0 }, { rate: 7, net: 10000, tax: 700, gross: 10700 }, { rate: null, net: 5000, tax: 0, gross: 5000 }], incomeNet: 15000, vatIn: 700, incomeSum: 15700,
-    costs: [{ category: 'venue', net: 20000 }], costNet: 20000, vatPaid: 3800, vatOffice: 700, costSum: 24500, surplus: -8800, open: 0, untaxed: ['Verein'] });
+    costs: [{ category: 'venue', net: 20000 }], costNet: 20000, vatPaid: 3800, vatOffice: 700, costSum: 24500, surplus: -8800, open: 0, untaxed: ['Verein'], taxed: ['Test-Con'] });
   expect(rows.reduce((a, r) => a + r.gross, 0)).toBe(-8800); // Überschuss = einfach alles Geld zusammengezählt
 });
 
@@ -46,7 +46,8 @@ describe('DATEV-Format', () => {
     const f = lines[0].split(';'); expect(f.length).toBe(31);
     const rx = [/^"EXTF"$/, /^700$/, /^21$/, /^"Buchungsstapel"$/, /^13$/, /^20\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(2[0-3]|[01]\d)[0-5]\d[0-5]\d{4}$/, /^$/, /^"\w{0,2}"$/, /^"\w{0,25}"$/, /^"\w{0,25}"$/, /^\d{4,7}$/, /^\d{1,5}$/, /^20270101$/, /^[4-8]$/, /^20270101$/, /^20271231$/,
       /^"[\w.\-/ ]{0,30}"$/, /^"([A-Z]{2}){0,2}"$/, /^[12]$/, /^(0|30|40|50|64)$/, /^[01]$/, /^"[A-Z]{3}"$/, /^$/, /^""$/, /^$/, /^$/, /^"(\d{2}){0,2}"$/, /^\d{0,4}$/, /^$/, /^""$/, /^".{0,16}"$/];
-    rx.forEach((r, i) => expect(f[i], 'Kopffeld ' + (i + 1)).toMatch(r)); expect(f[5]).toBe('20271231101112345');
+    rx.forEach((r, i) => expect(f[i], 'Kopffeld ' + (i + 1)).toMatch(r)); expect(f[5]).toBe('20271231111112345'); // deutsche Zeit
+    expect(datevText(rows, cfg, '2027-01-01', '2027-12-31', new Date('2027-12-31T23:30:05.000Z')).split(';')[5]).toBe('20280101003005000'); // kurz nach Mitternacht ist schon der nächste Tag
   });
   it('Zeilen: 125 Felder, Betrag immer positiv, Seite nach Richtung, Muster wie im Beispiel von DATEV', () => {
     expect(lines[1].split(';').length).toBe(125); expect(lines[1].split(';')[113]).toBe('Festschreibung'); expect(lines.length).toBe(rows.length + 3); expect(lines.at(-1)).toBe('');

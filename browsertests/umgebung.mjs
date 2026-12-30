@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test as base } from '@playwright/test';
-export const PORT = 8799, URL_BASE = 'http://127.0.0.1:' + PORT, DIR = path.join('.wrangler', 'browsertests'), ACCESS = path.join(DIR, 'zugang.json');
+export const PORT = Number(process.env.PW_PORT) || 8799, URL_BASE = 'http://127.0.0.1:' + PORT, DIR = path.join('.wrangler', 'browsertests' + (process.env.PW_PORT || '')), ACCESS = path.join(DIR, 'zugang.json');
 
 /** Jeder Aufruf und jedes Fenster kommt von einem eigenen Gerät – sonst greift die Sperre „Zu viele Anmeldungen von diesem Gerät“ über alle Tests hinweg. */
 const device = () => ({ 'cf-connecting-ip': '10.' + [0, 0, 0].map(() => Math.floor(Math.random() * 256)).join('.') });
@@ -40,7 +40,7 @@ export const test = base.extend({
       if (o.lang) await c.addCookies([{ name: 'cv_lang', value: o.lang, url: URL_BASE }]);
       const ls = { 'cv.demo.barMin': '1', ...(role === 'admin' ? { 'cv.adminToken': admin() } : {}), ...o.storage };
       if (role === 'person') { const p = o.person || (await api('demo/person', {}, admin())).person; ls['cv.demo.people'] = JSON.stringify({ [p.name.toLowerCase()]: p }); }
-      await c.addInitScript(l => { for (const k in l) if (localStorage.getItem(k) === null) localStorage.setItem(k, l[k]); }, ls);
+      await c.addInitScript(l => { let ls; try { ls = localStorage; } catch { return; } /* Firefox: leere Startseite ohne Speicher */ for (const k in l) if (ls.getItem(k) === null) ls.setItem(k, l[k]); }, ls);
       const p = await c.newPage(), errors = []; list.push({ c, url, errors: o.errorsOk ? [] : errors });
       p.on('pageerror', e => errors.push('Skript: ' + e.message)); p.on('response', r => { if (r.status() >= 400 && !(o.allow || []).includes(r.status())) errors.push(r.status() + ' ' + r.url().replace(URL_BASE, '')); });
       if (o.vor) await o.vor(p); await p.goto(url); return p;

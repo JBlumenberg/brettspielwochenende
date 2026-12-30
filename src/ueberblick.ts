@@ -9,6 +9,8 @@ import { loadRegSettings } from './module/anmeldung/registration';
 import { type Check, pruefeCon } from './pruefung';
 import { autoOf, doneMs, STEPS } from './purge';
 import { openCount } from './module/pinnwand/meldungen';
+import { cfgOf, waitingInvoices } from './module/rechnung/rechnung';
+import { noticeOk } from './finanz-hinweis';
 // @ts-ignore – reines JavaScript-Modul, gemeinsam mit der Oberfläche
 import { arrivalState } from '../public/anwesenheit.js';
 
@@ -72,7 +74,7 @@ export async function overview(req: Request, env: Env, con: ConRow) {
     }
   }
 
-  if (mods.essen) out.polls = { active: (await one<{ n: number }>('SELECT COUNT(*) AS n FROM meal_polls WHERE con_id = ? AND active = 1'))?.n || 0 };
+  if (mods.essen && mods.pinnwand) out.polls = { active: (await one<{ n: number }>('SELECT COUNT(*) AS n FROM meal_polls WHERE con_id = ? AND active = 1 AND signup = 0'))?.n || 0 };
 
   if (mods.pinnwand && during) {
     const t = await one<{ tables: number; seats: number | null; players: number | null }>(`SELECT COUNT(*) AS tables, SUM(max_players) AS seats,
@@ -98,6 +100,11 @@ export async function overview(req: Request, env: Env, con: ConRow) {
   if (mods.rundmail) {
     const n = (await one<{ n: number }>("SELECT COUNT(*) AS n FROM mailing_recipients WHERE con_id = ? AND status = 'failed'"))?.n || 0;
     if (n) todo.push({ level: 'kritisch', text: n === 1 ? 'Eine Rundmail konnte nicht zugestellt werden.' : n + ' Rundmails konnten nicht zugestellt werden.', ...at('rundmail', 'Rundmail') });
+  }
+  if (who.admin && mods.rechnung && mods.zahlung && cfgOf(con).auto !== 'off') {
+    if (!(await noticeOk(env))) todo.push({ level: 'empfehlung', text: 'Es entstehen keine automatischen Rechnungen, bis du den Hinweis zu den Finanzfunktionen bestätigst.', ...at('rechnung', 'Rechnungen') });
+    const n = (await waitingInvoices(env, con)).size;
+    if (n) todo.push({ level: 'empfehlung', text: n === 1 ? 'Eine Rechnung wartet auf deine Freigabe.' : n + ' Rechnungen warten auf deine Freigabe.', ...at('rechnung', 'Rechnungen') });
   }
   const rep = await openCount(env, con, who.admin);
   if (rep.posts) todo.push({ level: 'kritisch', text: rep.intim ? 'Meldung zu intimen Bildern ohne Zustimmung: bitte sofort ansehen, spätestens nach 48 Stunden müssen sie weg.' : rep.posts === 1 ? 'Ein gemeldeter Beitrag wartet auf eine Entscheidung.' : rep.posts + ' gemeldete Beiträge warten auf eine Entscheidung.', ...at('meldungen', 'Meldungen') });

@@ -2,6 +2,320 @@
 
 Neue Versionen übernehmen: siehe [docs/Update.md](docs/Update.md). · [English version](CHANGELOG.en.md)
 
+## 0.98.13 – 30. Dezember 2026
+
+### Neu
+
+- Eine doppelt oder falsch eingetragene Rückzahlung lässt sich bei der Anmeldung aufheben. Der Zahlungsverlauf hält es fest.
+- Der Schalter „Bezahlt“ nennt den Betrag, den er vermerkt.
+- Ist die Con noch ein Entwurf, erinnert die App daran, dass Rechnungen und Zahlungen trotzdem zählen.
+- Vor dem Archivieren sagt die App, dass Teilnehmende ihre Rechnung danach nicht mehr herunterladen können.
+
+### Behoben
+
+- „Bezahlt“ vermerkt keinen Betrag mehr, der sich seit dem Öffnen der Liste geändert hat.
+- Eine Einzelrechnung entsteht nur so, wie du sie in der Vorschau oder der Rückfrage gesehen hast.
+- Seiten, die vor dem Update geöffnet wurden, müssen neu laden, bevor sie Zahlungen, Preise oder Rechnungen speichern.
+- Passen Steuerstatus und Rechnungseinstellungen nicht zusammen, fragt die App vor Buchungsliste und DATEV-Datei nach.
+- Die Finanzdoku erklärt richtig, wie du eine doppelte Rückzahlung berichtigst.
+- Der Hinweis bei archivierten Cons sagt, was sich dort weiter bearbeiten lässt.
+
+<br>
+
+## 0.98.12 – 30. Dezember 2026
+
+### Neu
+
+- Ändert sich der Preis, während jemand das Anmeldeformular offen hat, zeigt die App erst den neuen Betrag. Gespeichert wird nur, was die Person gesehen hat.
+- Passt eine Rechnung nach einer berichtigten Zahlung nicht mehr, sagt die App es beim Speichern.
+
+### Behoben
+
+- Ein Doppelklick auf „Rückzahlung vermerken“ bucht nicht mehr zweimal.
+- Ein Fenster mit altem Stand überschreibt keine neuere Zahlung mehr. Die Liste lädt dann neu.
+- Nennt eine Anzahlungsrechnung andere Zahlungen als vermerkt, entsteht keine Schlussrechnung, bis sie storniert ist.
+- Doppelte Belege erkennt die App auch bei weiteren unsichtbaren Zeichen, etwa aus kopiertem Text.
+- Hat die Orga einen Betrag festgelegt, steht er beim Ändern der Anmeldung auch im Formular.
+- „Anmeldung ändern“ ragt auf schmalen Handys rechts nicht mehr über den Rand.
+
+<br>
+
+## 0.98.11 – 30. Dezember 2026
+
+### Neu
+
+- Verlängerst du eine Anmeldung und haben sich die Preise seither geändert, weist die App vor dem Speichern darauf hin.
+
+### Behoben
+
+- Zahlt jemand zu viel und bekommt den Rest zurück, gilt dieser Teil nicht mehr als „gelöscht“ und lässt sich nicht mehr löschen.
+- „Daten für die Steuer“ zählt eine Anmeldung mit solcher Rückzahlung nur noch einmal.
+- Die Vorsilbe der Rechnungsnummer nimmt in geschweiften Klammern nur noch {JJJJ} an.
+- Namen und Belegangaben nur aus unsichtbaren Zeichen lehnt die App ab. Doppelte Belege erkennt sie auch damit.
+- Eine unvollständige Anfrage an die Rechnungseinstellungen stellt die Steuer nicht mehr auf „keine“.
+
+<br>
+
+## 0.98.10 – 29. Dezember 2026
+
+### Neu
+
+- Beim Speichern einer Zahlung nennt die Meldung Betrag und Tag, die gespeichert sind.
+- Trägst du weniger ein als bisher, sagt die App vorher, dass sie die zuletzt eingetragenen Zahlungen kürzt.
+
+### Behoben
+
+- Rechnungen nennen nach einer Berichtigung oder Rückgabe den richtigen Zahlungstag.
+- Bei mehreren Raten steht jede Zahlung mit Betrag und Tag auf der Rechnung.
+- Sagst du eine Anmeldung nach einer Teilrückzahlung wieder zu, bleibt die Steuer beider Jahre unverändert.
+- Beim Eintragen von Zahlungen gilt immer der angezeigte Tag, in der Zeitzone der Con.
+- „Gewinn & Verlust“ meldet Zahlungen mit Anzahlungsrechnung nicht mehr als „ohne Rechnung“.
+
+### Sonstiges
+
+- Die Beschreibung der Finanzfunktionen ist genauer, etwa zu Export, Aufbewahrung und E-Rechnung.
+
+<br>
+
+## 0.98.9 – 29. Dezember 2026
+
+### Neu
+
+- Rechnungen in Deutschland: Steht eine Rechtsform wie „GmbH“ oder „e. V.“ im Namen statt bei „Firma“, kommt der Hinweis zur E-Rechnung trotzdem.
+
+### Behoben
+
+- Eine Rückzahlung oder zurückgenommene Rate verschiebt den Zahlungstag der übrigen Zahlung nicht mehr.
+- Spätere Zahlungen und die Schlussrechnung ändern die Steuer einer Anzahlungsrechnung nicht mehr.
+- Pflichtangaben auf Rechnungen müssen sichtbar sein. Unsichtbare Zeichen oder Emojis allein genügen nicht.
+- Das Bankkonto lässt sich für DATEV nicht mehr zugleich als Erlös- oder Kostenkonto eintragen.
+- Die Steuer stimmt auch bei seltenen Sätzen mit Nachkommastellen auf den Cent.
+- Wer den Zahlungstag leert, bekommt eine Meldung am Feld. Bisher galt der heutige Tag.
+
+### Sonstiges
+
+- Der Kontoabgleich mit Kontoauszug-Datei ist entfernt. Zahlungen trägst du bei der Anmeldung ein.
+
+<br>
+
+## 0.98.8 – 29. Dezember 2026
+
+### Neu
+
+- Den bestätigten Hinweis zu den Finanzfunktionen kannst du jederzeit wieder ansehen, unter „Rechnungen“, „Gewinn & Verlust“ und „Daten für die Steuer“.
+- Die Rechnungsseite weist darauf hin, wenn beim Aussteller die Kontonummer fehlt.
+- Liegt ein Zahlungstag in einem früheren Jahr und vor der Anmeldung, fragt die App nach. Bei Ausgaben fragt sie ab einem Jahr.
+- Selbst betrieben: Die Rechnungsseite warnt, wenn die Prüfadresse auf Rechnungen nur im eigenen Netz funktioniert.
+
+### Behoben
+
+- „Auf folgendes Konto“ steht nur noch auf Rechnungen, wenn eine Kontonummer hinterlegt ist.
+- Eine lange Absenderzeile verliert auf der Rechnung nicht mehr ihr Ende.
+- Ein Empfängername nur aus Emojis ergibt keine Rechnung ohne Namen mehr.
+- Die Listen fürs Finanzamt nennen Zahlungstage in der Zeitzone der Con. Datum und Rechnungsart sind ausgeschrieben.
+- Die Ausgabenliste trennt am Handy keine Namen mehr mitten im Wort.
+
+### Sonstiges
+
+- Die DATEV-Datei nennt ihren Erstellungszeitpunkt in deutscher Zeit.
+
+<br>
+
+## 0.98.7 – 29. Dezember 2026
+
+### Neu
+
+- Ein gemeinsamer Hinweis für Rechnungen, „Gewinn & Verlust“ und „Daten für die Steuer“, einmal zu bestätigen. Er erscheint schon beim Einschalten der Rechnungen.
+- Grenzen und bekannte Fehler der Finanzfunktionen lassen sich direkt in der App lesen.
+- Wer angemeldet ist, behält bei neuen Preisen seinen Preis, bis sich die Buchung ändert. Das Formular und die Rechnung zeigen ihn auch so.
+- „Gewinn & Verlust“ warnt, wenn der Steuerstatus unter „Land & Recht“ nicht zu den Einstellungen einer Con passt.
+
+### Behoben
+
+- Neue Preise, Zimmerarten oder Tarife ändern die Steuer schon gebuchter Zahlungen nicht mehr.
+- Eine Anzahlungsrechnung mit eigenen Positionen und die Auswertung nennen jetzt dieselbe Steuer.
+- Kontoauszug: Die App beachtet alle Statusspalten und eine fremde Währung am Betrag. Zurückgebuchtes und Vorgemerktes ist nicht mehr angehakt.
+- Ohne bestätigten Hinweis erstellt auch der Server keine Rechnung. Bisher prüfte das nur die Oberfläche.
+- Ändert ein Gast nach einer Preiserhöhung nur Namen oder Ernährung, bleibt sein Betrag gleich.
+
+### Sonstiges
+
+- Deutschland und Österreich: Fehlt der Grund für eine Rechnung ohne Umsatzsteuer oder mit 0 %, entsteht keine Rechnung.
+- Steuersätze sind auf höchstens 30 % begrenzt.
+- Die [Finanzfunktionen](docs/Finanzfunktionen.md) nennen die behobenen Fehler und was du nachprüfen solltest.
+
+<br>
+
+## 0.98.6 – 29. Dezember 2026
+
+### Neu
+
+- Vor der ersten Rechnung bestätigt ein Admin, dass er Steuersätze, Rechnungen und Auswertungen selbst prüft.
+- Neue Seite [Finanzfunktionen](docs/Finanzfunktionen.md): Anleitung, Grenzen und bekannte Fehler früherer Versionen.
+- Änderst du die Steuer einer Con, fragt die App, ob das auch für schon eingegangene Zahlungen ohne Rechnung gilt, und nennt den Betrag je Jahr.
+- Ändert eine neue Rechnung die Steuer früherer Zahlungen, nennt die App vorher Jahr und Betrag.
+- Vor einer Rechnung mit ungewöhnlichem Steuersatz, 0 % ohne Grund oder nötiger E-Rechnung fragt die App nach.
+- Eine Aufbewahrungsfrist unter der üblichen Dauer löst eine Warnung aus.
+- Kontoauszug: Zeilen, die die App nicht berücksichtigt, lassen sich im Wortlaut ansehen.
+
+### Behoben
+
+- Kontoauszug: Abgänge und zurückgebuchte Umsätze schlägt die App nicht mehr als Zahlung vor.
+- Der Storno einer Rechnung ändert die Steuer schon gebuchter Zahlungen nicht mehr.
+- Betragsfelder lehnen Tippfehler wie „0.125“ oder „12 34,56“ ab.
+- Schriftzeichen, die das PDF nicht darstellen kann, meldet die App vor dem Erstellen der Rechnung.
+- Derselbe Beleg lässt sich nicht mehr mit anderer Großschreibung doppelt eintragen.
+- Die Zahlungslisten für die Steuer nennen bei Ratenzahlungen jede Rate mit ihrem Tag. Bisher stand überall der erste.
+- „Ohne Rechnung“ zählt in der Finanzübersicht auch stornierte Rechnungen, voll zurückgezahlte Anmeldungen nicht mehr.
+- Eine Rückzahlung lässt sich nicht mehr vor dem Zahlungseingang oder höher als dieser buchen.
+- Eine wieder zugesagte Anmeldung behält bei Ratenzahlung die Tage aller früheren Raten.
+- Der Hinweis auf die E-Rechnung fehlte bei Leistungen aus 2026, die erst nach dem 30. Juni 2027 berechnet werden.
+
+### Sonstiges
+
+- Wer laut „Land & Recht“ keine Umsatzsteuer ausweist, kann keine Rechnung mit Steuer mehr erstellen.
+- Beim Aussteller steht jetzt, dass Steuernummer oder USt-IdNr. Pflicht ist.
+- „Gewinn & Verlust“ nennt Zeitraum und Cons am Ergebnis, „Daten für die Steuer“ Eingang, Rückzahlung und Rest getrennt.
+- „Daten fürs Finanzamt“ heißt jetzt „Daten für die Steuer“. Die Rechnungsliste darin nennt die Version der App.
+- Zahlungswege: In Deutschland und Österreich steht dabei, dass die App keine Kasse ist.
+
+<br>
+
+## 0.98.5 – 29. Dezember 2026
+
+### Neu
+
+- Rechnungen, die automatisch entstehen, warten auf Wunsch erst auf deine Freigabe. Das ist die empfohlene Einstellung.
+- Ohne Freigabe gehen Rechnungen erst raus, wenn du die Beispielrechnung angesehen und bestätigt hast.
+- Vor dem Erstellen mehrerer Rechnungen siehst du je Rechnung Empfänger, Betrag, Steuer und eine Vorschau. Auffällige stehen oben.
+- Der Überblick meldet, wenn Rechnungen auf deine Freigabe warten.
+
+### Behoben
+
+- Auf englischen Rechnungen stand bei Ermäßigungen deutscher Text.
+- USA: Anzahlungs- und Schlussrechnung ergeben zusammen jetzt genau die Steuer der Anmeldung. Bisher wich sie manchmal um ein bis zwei Cent ab.
+- Anmeldungen über 10.000 € lassen sich als bezahlt buchen.
+
+### Sonstiges
+
+- Die vorbereitete E-Rechnung besteht das amtliche Prüfprogramm. Eingebaut ist sie noch nicht.
+
+<br>
+
+## 0.98.4 – 29. Dezember 2026
+
+### Neu
+
+- Steht eine Leistung mit 0 % auf der Rechnung, gibst du unter „Steuer“ den Grund dafür an.
+- Änderst du den Betrag einer Anmeldung, kennzeichnet die Übersicht Rechnungen, die nicht mehr passen.
+- Rechnungen einer gelöschten Con lassen sich unter „Daten fürs Finanzamt“ ansehen und stornieren.
+- Ab 2027 weist die App bei Rechnungen an Unternehmen in Deutschland auf die mögliche Pflicht zur E-Rechnung hin.
+
+### Behoben
+
+- Bei einem von Hand festgelegten Betrag nahm die Rechnung den allgemeinen Steuersatz statt den für Übernachtung oder Tagesgast.
+- Zu viel gezahlte Beträge stehen auf der Rechnung jetzt als „Zu viel bezahlt“.
+- Passen „Land & Recht“ und die Steuer auf der Rechnung nicht zusammen, warnt die App.
+- Scheitert eine automatische Rechnung, steht das jetzt unter „Störungen“.
+- Lange Fußzeilen überlappen auf der Rechnung nicht mehr.
+- War die Datenbank direkt nach dem Speichern überlastet, meldete die Anmeldung einen Fehler, obwohl sie gespeichert war.
+- Auf der Essenskarte der Pinnwand waren Knöpfe bei großer Schrift abgeschnitten.
+
+### Geschlossene Sicherheitslücken
+
+- Sehr große Anfragen bricht der Server jetzt sofort ab. Bisher las er sie erst ganz in den Speicher.
+- Mit eigener Domain leitet die App unverschlüsselte Aufrufe auf https um und nimmt darüber keine Daten mehr an.
+- Tabellen zum Herunterladen sind besser gegen eingeschleuste Formeln geschützt.
+
+<br>
+
+## 0.98.3 – 29. Dezember 2026
+
+### Neu
+
+- Rückfragen zum Essen stehen jetzt unter Pinnwand › Mitteilungen. Du wählst, was die Antwort für die Küche bedeutet: „Wer isst mit?“, „Etwas anderes stattdessen“ oder „Zusätzlich“.
+- „Zusätzlich Mahlzeiten abfragen“ unter „Verpflegung & Preise“: Die Anmeldung fragt einzelne Mahlzeiten mit Ja oder Nein ab. Das ersetzt die bisherige Essensfrage.
+- Die Küche zählt jetzt überall in vollen Tagen, passend zu „Mein Plan“. „Genau nach An- und Abreise“ stellst du unter Essen › Küche ein.
+- Unter „Preise“ steht, ob und wo du sie nach Leistungen und Steuersätzen trennst, passend zu Rechtsform und Steuer.
+- Die Rechnungseinstellungen sind klar in Abschnitte gegliedert. Beim Aufteilen der Preise hat jede Leistung eine Zeile und eine eigene Farbe.
+- Beim Aufteilen der Preise sind je Nacht oder Tag bis zu fünf weitere Leistungen möglich. Was vom Preis übrig bleibt, steht als Betrag dabei.
+- Admins können die Rechnungsadresse einer Anmeldung nachtragen, ändern und entfernen.
+- Die Küche sieht unter jeder Zahl, wie sie entsteht. Pizza, Grillen und Ähnliches haben eine eigene Zeile, auch im Ausdruck und im Küchen-Link.
+- Verschiebst du den Zeitraum der Con, fragt die App, ob Tische, Programm und Essen mitziehen, gelöscht werden oder bleiben sollen.
+- Räume und Spieltische lassen sich samt ihren Partien löschen.
+- Große Textfelder haben einen Anfasser zum Vergrößern, auch am Handy.
+- „Pauschalreise“ und „Einladungstext“ lassen sich einklappen. Ist etwas offen, steht das auf der eingeklappten Karte.
+
+### Behoben
+
+- Wer Pizza statt Abendessen gewählt hat, zählte weiter beim Abendessen mit.
+- Ein „Nein“ auf der Pinnwand zog in der Küche niemanden ab.
+- „Mein Plan“ zeigt nur noch Mahlzeiten, bei denen die Küche mit dir rechnet.
+- Ein Hinweis auf eine unzustellbare Mail erschien manchmal als Fehler an einem fremden Feld.
+
+<br>
+
+## 0.97.2 – 28. Dezember 2026
+
+### Neu
+
+- Module: „Kernmodul“ kennzeichnet, was alle anderen Module eines Bereichs brauchen, zum Beispiel „Pinnwand“.
+- Vorlagen: Der Vergleich ist neu gestaltet. Was es nur auf einer Seite gibt, steht gesammelt da, und die Auswahl lässt sich tauschen.
+
+### Behoben
+
+- Module: Der Hinweis beim Ausschalten sagt jetzt, dass mit ausgeschaltete Module einzeln wieder eingeschaltet werden müssen.
+- Verwaltung: Wer gleich nach dem Öffnen einer Seite tippt, verliert das Feld nicht mehr, wenn weitere Daten ankommen.
+- Statistiken und Überblick: Die Zahlenfelder füllen die ganze Breite.
+
+<br>
+
+## 0.97.1 – 28. Dezember 2026
+
+### Behoben
+
+- Rechnungen: Das Formular mit aufgeteilten Preisen reagierte in Safari träge.
+- Rechnungsliste: Namen und Kennzeichen brechen auf schmalen Fenstern nicht mehr mitten im Wort um.
+
+### Sonstiges
+
+- Hinweise zu Recht und Steuern sagen jetzt klar: Alle Vorlagen und Vorschläge der App sind rechtlich ungeprüft, nicht nur die markierten.
+
+<br>
+
+## 0.97.0 – 28. Dezember 2026
+
+### Neu
+
+- „Land & Recht“ und der Einrichtungsassistent fragen nach Rechtsform und Steuerstatus und machen dazu Vorschläge.
+- Rechnungen: Eine Beispielrechnung zeigt die Einstellungen als PDF, auch bevor es Anmeldungen gibt.
+- Rechnungen: Mehrere lassen sich auf einmal erstellen, auf Wunsch gleich mit Versand per Mail.
+- Rechnungen: Getränke lassen sich beim Aufteilen der Preise auch als fester Betrag eintragen.
+- „Gewinn & Verlust“ zeigt auf Wunsch eine einzelne Con über alle Jahre, mit offenen Posten.
+- Anmeldung: Ein Hinweis der Küche kann bei Ernährung und Allergien stehen, etwa was sie kochen kann.
+- Wechselst du den Bereich, ohne zu speichern, fragt die Verwaltung nach.
+- Ausgaben: Hat ein Bon keine Nummer, trägt ein Knopf ein Kürzel aus Datum und Zahl ein.
+- Belege auslagern: Fotos und PDFs lassen sich als ZIP herunterladen und danach aus der Datenbank entfernen. Die Ausgaben bleiben.
+- Vorlagen haben einen eigenen Menüpunkt unter „Con“. Dort lassen sich zwei Cons oder Vorlagen vergleichen.
+- „Als Vorlage sichern“ steht jetzt auch im Menü „⋯“ jeder Con auf der Startseite.
+- Hinweise in der Verwaltung verlinken direkt auf den genannten Bereich, beim Datenschutztext bis zum Feld.
+
+### Behoben
+
+- Der Schalter „Bezahlt“ sprang manchmal zurück, wenn gerade ein Betrag eingetippt war.
+- Anmeldungen mit 0 €, die vor dem Eintragen der Preise eingingen, fallen jetzt auf und lassen sich nachrechnen.
+
+### Sonstiges
+
+- „Rechnungen“ ist neu gegliedert. Fehlt etwas für eine Rechnung, steht dort der Grund mit Link.
+- Ausgaben: Das Feld „Belegnummer“ erklärt, wo die Nummer steht. Eine doppelte Nummer wird direkt am Feld gemeldet.
+- „Module“ zeigt je Modul einen kurzen Satz, am PC in zwei Spalten. Einzelheiten stehen unter „Mehr“.
+- „Anmeldung“ ist kürzer: vier Kästen statt sechs, alle Fristen stehen zusammen.
+- Kästen in der Verwaltung haben links einen blassen Streifen in der Farbe des Farbschemas.
+- Demo: Jede Ausgabe hat einen passenden Beleg. Neu sind auch Kartenzahlung und eine Con mit fester Platzzahl.
+
+<br>
+
 ## 0.96.0 – 28. Dezember 2026
 
 ### Neu
